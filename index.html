@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b18" />
+    <meta name="description" content="Breakout Arena — неоновая мобильная игра в стиле Breakout." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Breakout Arena</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">NEON EDITION</p>
+          <h1>Breakout <span>Arena</span></h1>
+        </div>
+        <button class="ghost" id="pauseButton" type="button" disabled>Пауза</button>
+      </header>
+
+      <section class="stats" aria-label="Статистика игры">
+        <div class="stat">
+          <span>Счёт</span>
+          <strong id="scoreValue">00000</strong>
+        </div>
+        <div class="stat">
+          <span>Уровень</span>
+          <strong id="levelValue">1</strong>
+        </div>
+        <div class="stat">
+          <span>Жизни</span>
+          <strong id="livesValue">3</strong>
+        </div>
+        <div class="stat">
+          <span>Рекорд</span>
+          <strong id="bestValue">0</strong>
+        </div>
+      </section>
+
+      <section class="arena-shell" aria-label="Игровая арена">
+        <canvas id="game" width="360" height="640" aria-label="Поле игры Breakout Arena"></canvas>
+        <div class="overlay" id="overlay">
+          <div class="overlay-card">
+            <p class="overlay-kicker" id="overlayKicker">NEON EDITION</p>
+            <h2 id="overlayTitle">Breakout Arena</h2>
+            <p id="overlayText">Разрушай неоновые блоки, собирай бонусы и проходишь уровни один за другим.</p>
+            <button class="primary" id="overlayButton" type="button">Играть</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="controls">
+        <button class="secondary" id="launchButton" type="button" disabled>Запустить мяч</button>
+        <p class="hint">Веди пальцем по арене · тап — запуск · P — пауза</p>
+      </div>
+    </main>
+    <script type="module" src="./src/game.js"></script>
+  </body>
+</html>

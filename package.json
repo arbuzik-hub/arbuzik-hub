@@ -1,0 +1,10 @@
+{
+  "name": "breakout-arena",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "node --test tests/*.test.js"
+  }
+}
