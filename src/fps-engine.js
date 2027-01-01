@@ -1,0 +1,253 @@
+import { clamp, circleRectOverlap } from './engine.js';
+
+export const ARENA = Object.freeze({ width: 40, depth: 60 });
+export const PLAYER_RADIUS = 0.45;
+export const PLAYER_SPEED = 4.2;
+export const SHOT_SPEED = 25;
+export const SHOT_COOLDOWN = 0.28;
+export const RAID_DURATION = 120;
+export const EXTRACT_HOLD = 3;
+export const EXTRACTION_ZONE = Object.freeze({ x: 16, z: -24, r: 3 });
+export const SPAWN_POINTS = Object.freeze([
+  { x: -16, z: 26 },
+  { x: 16, z: 26 },
+  { x: -16, z: -26 },
+  { x: 16, z: 26 },
+]);
+export const BOT_SPAWNS = Object.freeze([
+  { x: 0, z: 0 },
+  { x: -12, z: -12 },
+  { x: 12, z: 12 },
+]);
+export const OBSTACLES = Object.freeze([
+  { x: -14, z: -8, w: 8, d: 1, h: 3 },
+  { x: 6, z: -8, w: 8, d: 1, h: 3 },
+  { x: -14, z: 8, w: 1, d: 8, h: 3 },
+  { x: 13, z: 8, w: 1, d: 8, h: 3 },
+  { x: -4, z: -2, w: 8, d: 1, h: 3 },
+  { x: -4, z: 16, w: 8, d: 1, h: 3 },
+]);
+export const LOOT_SPAWNS = Object.freeze([
+  { id: 'scrap-1', x: -12, z: -20, type: 'scrap', value: 20 },
+  { id: 'medkit-1', x: 12, z: -18, type: 'medkit', value: 35 },
+  { id: 'ammo-1', x: -12, z: 18, type: 'ammo', value: 25 },
+  { id: 'scrap-2', x: 12, z: 18, type: 'scrap', value: 20 },
+  { id: 'medkit-2', x: 0, z: -10, type: 'medkit', value: 35 },
+  { id: 'ammo-2', x: 0, z: 10, type: 'ammo', value: 25 },
+]);
+
+export function createProfile() {
+  return {
+    version: 1,
+    coins: 0,
+    inventory: { scrap: 0, medkit: 0, ammo: 0 },
+    stats: { raids: 0, extractions: 0, deaths: 0 },
+  };
+}
+
+export function createPlayer(id = 'local', spawnIndex = 0) {
+  const spawn = SPAWN_POINTS[spawnIndex % SPAWN_POINTS.length];
+  return {
+    id,
+    x: spawn.x,
+    z: spawn.z,
+    yaw: 0,
+    health: 100,
+    loot: [],
+    banked: 0,
+    extractProgress: 0,
+    lastShot: -Infinity,
+    dead: false,
+    respawn: 0,
+    extractions: 0,
+    isBot: false,
+  };
+}
+
+export function createBots() {
+  return BOT_SPAWNS.map((spawn, index) => ({
+    ...createPlayer(`bot-${index}`, index),
+    x: spawn.x,
+    z: spawn.z,
+    isBot: true,
+  }));
+}
+
+export function createLoot() {
+  return LOOT_SPAWNS.map((item) => ({ ...item, collected: false }));
+}
+
+export function resetPlayer(player, spawnIndex = 0) {
+  const banked = player.banked;
+  const extractions = player.extractions;
+  const isBot = player.isBot;
+  Object.assign(player, createPlayer(player.id, spawnIndex), { banked, extractions, isBot });
+}
+
+export function movePlayer(player, input, dt) {
+  if (player.dead) {
+    return;
+  }
+
+  let forward = clamp(Number(input.forward) || 0, -1, 1);
+  let strafe = clamp(Number(input.strafe) || 0, -1, 1);
+  const length = Math.hypot(forward, strafe);
+  if (length > 1) {
+    forward /= length;
+    strafe /= length;
+  }
+
+  const forwardX = -Math.sin(player.yaw);
+  const forwardZ = -Math.cos(player.yaw);
+  const rightX = Math.cos(player.yaw);
+  const rightZ = -Math.sin(player.yaw);
+  const dx = (forwardX * forward + rightX * strafe) * PLAYER_SPEED * dt;
+  const dz = (forwardZ * forward + rightZ * strafe) * PLAYER_SPEED * dt;
+  const previousX = player.x;
+  const previousZ = player.z;
+
+  player.x = clamp(player.x + dx, -ARENA.width / 2 + PLAYER_RADIUS, ARENA.width / 2 - PLAYER_RADIUS);
+  player.z = clamp(player.z + dz, -ARENA.depth / 2 + PLAYER_RADIUS, ARENA.depth / 2 - PLAYER_RADIUS);
+
+  const circle = { x: player.x, y: player.z, r: PLAYER_RADIUS };
+  const collision = OBSTACLES.some((obstacle) =>
+    circleRectOverlap(circle, { x: obstacle.x, y: obstacle.z, w: obstacle.w, h: obstacle.d }),
+  );
+  if (collision) {
+    player.x = previousX;
+    player.z = previousZ;
+  }
+}
+
+export function canShoot(player, now) {
+  return !player.dead && now - player.lastShot >= SHOT_COOLDOWN;
+}
+
+export function createShot(player, now, id) {
+  player.lastShot = now;
+  const directionX = -Math.sin(player.yaw);
+  const directionZ = -Math.cos(player.yaw);
+  return {
+    id,
+    owner: player.id,
+    x: player.x + directionX * 0.6,
+    y: 1.4,
+    z: player.z + directionZ * 0.6,
+    vx: directionX * SHOT_SPEED,
+    vy: 0,
+    vz: directionZ * SHOT_SPEED,
+    life: 1.5,
+  };
+}
+
+export function updateShots(shots, dt) {
+  for (const shot of shots) {
+    shot.x += shot.vx * dt;
+    shot.y += shot.vy * dt;
+    shot.z += shot.vz * dt;
+    shot.life -= dt;
+  }
+  return shots.filter(
+    (shot) =>
+      shot.life > 0 &&
+      shot.x >= -ARENA.width / 2 - 2 &&
+      shot.x <= ARENA.width / 2 + 2 &&
+      shot.z >= -ARENA.depth / 2 - 2 &&
+      shot.z <= ARENA.depth / 2 + 2,
+  );
+}
+
+export function shotHitsPlayer(shot, player) {
+  return (
+    shot.owner !== player.id &&
+    !player.dead &&
+    Math.hypot(shot.x - player.x, shot.z - player.z) <= PLAYER_RADIUS + 0.15
+  );
+}
+
+export function shotHitsObstacle(shot) {
+  const circle = { x: shot.x, y: shot.z, r: 0.12 };
+  return OBSTACLES.some((obstacle) =>
+    circleRectOverlap(circle, { x: obstacle.x, y: obstacle.z, w: obstacle.w, h: obstacle.d }),
+  );
+}
+
+export function collectLoot(player, loot) {
+  const collected = [];
+  for (const item of loot) {
+    if (!item.collected && Math.hypot(item.x - player.x, item.z - player.z) <= 1.1) {
+      item.collected = true;
+      player.loot.push({ id: item.id, type: item.type, value: item.value });
+      collected.push(item);
+    }
+  }
+  return collected;
+}
+
+export function isInExtractionZone(player) {
+  return Math.hypot(player.x - EXTRACTION_ZONE.x, player.z - EXTRACTION_ZONE.z) <= EXTRACTION_ZONE.r;
+}
+
+export function updateExtraction(player, dt) {
+  if (player.dead || !isInExtractionZone(player)) {
+    player.extractProgress = 0;
+    return false;
+  }
+
+  player.extractProgress += dt;
+  if (player.extractProgress < EXTRACT_HOLD) {
+    return false;
+  }
+
+  player.extractProgress = 0;
+  return true;
+}
+
+export function updateBots(bots, targets, now, shots, startId = 1) {
+  let nextId = startId;
+  for (const bot of bots) {
+    if (bot.dead) {
+      continue;
+    }
+    const target = targets
+      .filter((candidate) => !candidate.dead)
+      .sort((a, b) => Math.hypot(a.x - bot.x, a.z - bot.z) - Math.hypot(b.x - bot.x, b.z - bot.z))[0];
+    if (!target || Math.hypot(target.x - bot.x, target.z - bot.z) > 20) {
+      continue;
+    }
+    if (now - bot.lastShot < 1.4) {
+      continue;
+    }
+    bot.yaw = Math.atan2(-(target.x - bot.x), -(target.z - bot.z));
+    shots.push(createShot(bot, now, `${bot.id}-shot-${nextId}`));
+    nextId += 1;
+  }
+  return nextId;
+}
+
+export function applyRaidResult(profile, loot, outcome) {
+  const next = {
+    ...profile,
+    inventory: { ...profile.inventory },
+    stats: { ...profile.stats },
+  };
+  const value = loot.reduce((total, item) => total + item.value, 0);
+  const result = { outcome, value, lostValue: 0, items: [] };
+  next.stats.raids += 1;
+
+  if (outcome === 'extracted') {
+    next.coins += value;
+    next.stats.extractions += 1;
+    result.items = loot.map((item) => ({ ...item }));
+    for (const item of loot) {
+      next.inventory[item.type] = (next.inventory[item.type] || 0) + 1;
+    }
+  } else {
+    result.lostValue = value;
+    if (outcome === 'died') {
+      next.stats.deaths += 1;
+    }
+  }
+
+  return { profile: next, result };
+}

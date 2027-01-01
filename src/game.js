@@ -1,601 +1,670 @@
+import * as THREE from '../vendor/three.module.js';
+import { clamp } from './engine.js';
 import {
   ARENA,
-  BALL_RADIUS,
-  PADDLE,
-  bounceOffBrick,
-  bounceOffPaddle,
-  bounceOffWalls,
-  clamp,
-  createBricks,
-  createBall,
-  damageBrick,
-  getLevelConfig,
-  launchBall,
-  randomPowerUp,
-} from './engine.js';
+  EXTRACT_HOLD,
+  EXTRACTION_ZONE,
+  OBSTACLES,
+  RAID_DURATION,
+  applyRaidResult,
+  canShoot,
+  collectLoot,
+  createBots,
+  createLoot,
+  createPlayer,
+  createShot,
+  movePlayer,
+  shotHitsObstacle,
+  shotHitsPlayer,
+  updateBots,
+  updateExtraction,
+  updateShots,
+} from './fps-engine.js';
+import { clearRaid, loadProfile, loadRaid, saveProfile, saveRaid } from './profile.js';
 
-const canvas = document.querySelector('#game');
-const context = canvas.getContext('2d');
-const overlay = document.querySelector('#overlay');
-const overlayKicker = document.querySelector('#overlayKicker');
-const overlayTitle = document.querySelector('#overlayTitle');
-const overlayText = document.querySelector('#overlayText');
-const overlayButton = document.querySelector('#overlayButton');
-const pauseButton = document.querySelector('#pauseButton');
-const launchButton = document.querySelector('#launchButton');
-const scoreValue = document.querySelector('#scoreValue');
-const levelValue = document.querySelector('#levelValue');
-const livesValue = document.querySelector('#livesValue');
-const bestValue = document.querySelector('#bestValue');
+const canvas = document.querySelector('#game-canvas');
+const menu = document.querySelector('#menu');
+const resultPanel = document.querySelector('#result');
+const hud = document.querySelector('#hud');
+const touchControls = document.querySelector('#touch-controls');
+const offlineButton = document.querySelector('#offline-button');
+const continueButton = document.querySelector('#continue-button');
+const onlineButton = document.querySelector('#online-button');
+const againButton = document.querySelector('#again-button');
+const menuButton = document.querySelector('#menu-button');
+const leaveButton = document.querySelector('#leave-button');
+const roomInput = document.querySelector('#room-input');
+const serverInput = document.querySelector('#server-input');
+const connectionStatus = document.querySelector('#connection-status');
+const onlineStatus = document.querySelector('#online-status');
+const healthValue = document.querySelector('#health-value');
+const timerValue = document.querySelector('#timer-value');
+const lootValue = document.querySelector('#loot-value');
+const extractionBar = document.querySelector('#extraction-bar');
+const extractionProgress = document.querySelector('#extraction-progress');
+const profileCoins = document.querySelector('#profile-coins');
+const profileRaids = document.querySelector('#profile-raids');
+const profileExtractions = document.querySelector('#profile-extractions');
+const profileDeaths = document.querySelector('#profile-deaths');
+const inventoryValue = document.querySelector('#inventory-value');
+const resultKicker = document.querySelector('#result-kicker');
+const resultTitle = document.querySelector('#result-title');
+const resultText = document.querySelector('#result-text');
+const movePad = document.querySelector('#move-pad');
+const moveStick = document.querySelector('#move-stick');
+const fireButton = document.querySelector('#fire-button');
 
-function readBest() {
-  try {
-    return Number.parseInt(localStorage.getItem('breakout-arena-best') ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070b18);
+scene.fog = new THREE.Fog(0x070b18, 18, 55);
+const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+camera.rotation.order = 'YXZ';
+scene.add(new THREE.HemisphereLight(0xbfdbfe, 0x0f172a, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(12, 24, 8);
+scene.add(sun);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(ARENA.width, ARENA.depth),
+  new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 1 }),
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+const grid = new THREE.GridHelper(60, 60, 0x22d3ee, 0x1e293b);
+grid.scale.x = ARENA.width / 60;
+grid.position.y = 0.02;
+scene.add(grid);
+
+for (const obstacle of OBSTACLES) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(obstacle.w, obstacle.h, obstacle.d),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 }),
+  );
+  mesh.position.set(obstacle.x + obstacle.w / 2, obstacle.h / 2, obstacle.z + obstacle.d / 2);
+  scene.add(mesh);
 }
 
-function saveBest() {
-  try {
-    localStorage.setItem('breakout-arena-best', String(state.best));
-  } catch {
-    return;
-  }
-}
+const extractionMesh = new THREE.Mesh(
+  new THREE.CylinderGeometry(EXTRACTION_ZONE.r, EXTRACTION_ZONE.r, 0.08, 32),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.35 }),
+);
+extractionMesh.position.set(EXTRACTION_ZONE.x, 0.06, EXTRACTION_ZONE.z);
+scene.add(extractionMesh);
 
-function vibrate(pattern) {
-  if ('vibrate' in navigator) {
-    navigator.vibrate(pattern);
-  }
-}
+const lootGroup = new THREE.Group();
+const actorGroup = new THREE.Group();
+const shotGroup = new THREE.Group();
+scene.add(lootGroup, actorGroup, shotGroup);
+const lootMeshes = new Map();
+const actorMeshes = new Map();
+const shotMeshes = new Map();
 
 const state = {
-  mode: 'ready',
-  level: 1,
-  score: 0,
-  best: readBest(),
-  lives: 3,
-  bricks: [],
-  balls: [],
-  powerUps: [],
-  particles: [],
-  paddle: {
-    x: (ARENA.width - PADDLE.width) / 2,
-    y: PADDLE.y,
-    w: PADDLE.width,
-    h: PADDLE.height,
-  },
-  wideTimer: 0,
-  slowTimer: 0,
+  mode: 'menu',
+  profile: loadProfile(),
+  player: createPlayer('local'),
+  bots: createBots(),
+  loot: createLoot(),
+  shots: [],
+  timeLeft: RAID_DURATION,
   keys: new Set(),
-  lastTime: 0,
+  touchMove: { forward: 0, strafe: 0 },
+  yaw: 0,
+  pitch: 0,
+  shooting: false,
+  savedRaid: loadRaid(),
+  online: { socket: null, room: 'demo', id: null, data: null, lastSend: 0 },
+  lastFrame: 0,
+  lastSave: 0,
+  nextBotShotId: 1,
+  nextPlayerShotId: 1,
 };
 
-let overlayAction = startGame;
-
-function showOverlay(kicker, title, text, buttonText, action) {
-  overlayKicker.textContent = kicker;
-  overlayTitle.textContent = title;
-  overlayText.textContent = text;
-  overlayButton.textContent = buttonText;
-  overlayAction = action;
-  overlay.hidden = false;
+function defaultServerUrl() {
+  if (window.location.protocol === 'file:') {
+    return 'ws://127.0.0.1:8080/ws';
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${protocol}://${window.location.host}/ws`;
 }
 
-function hideOverlay() {
-  overlay.hidden = true;
+serverInput.value = defaultServerUrl();
+
+function updateMenu() {
+  profileCoins.textContent = String(state.profile.coins);
+  profileRaids.textContent = String(state.profile.stats.raids);
+  profileExtractions.textContent = String(state.profile.stats.extractions);
+  profileDeaths.textContent = String(state.profile.stats.deaths);
+  const items = Object.values(state.profile.inventory).reduce((total, value) => total + value, 0);
+  inventoryValue.textContent = `Инвентарь: ${items} предметов`;
+  continueButton.hidden = !state.savedRaid;
+}
+
+function showGameUI() {
+  menu.hidden = true;
+  resultPanel.hidden = true;
+  hud.hidden = false;
+  touchControls.hidden = false;
+}
+
+function showMenu() {
+  state.mode = 'menu';
+  menu.hidden = false;
+  resultPanel.hidden = true;
+  hud.hidden = true;
+  touchControls.hidden = true;
+  updateMenu();
+}
+
+function rebuildLootMeshes() {
+  for (const mesh of lootMeshes.values()) {
+    lootGroup.remove(mesh);
+  }
+  lootMeshes.clear();
+  const colors = { scrap: 0xfbbf24, medkit: 0xf472b6, ammo: 0xa78bfa };
+  for (const item of state.loot) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.65, 0.65, 0.65),
+      new THREE.MeshStandardMaterial({ color: colors[item.type] || 0x22d3ee }),
+    );
+    mesh.position.set(item.x, 0.45, item.z);
+    lootGroup.add(mesh);
+    lootMeshes.set(item.id, mesh);
+  }
+}
+
+function createActorMesh(actor) {
+  const group = new THREE.Group();
+  const color = actor.isBot ? 0xf43f5e : 0x818cf8;
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.35, 0.45, 1.1, 8),
+    new THREE.MeshStandardMaterial({ color }),
+  );
+  body.position.y = 0.55;
+  group.add(body);
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.25, 12, 8),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc }),
+  );
+  head.position.y = 1.35;
+  group.add(head);
+  return group;
+}
+
+function syncActors(actors, localId) {
+  const seen = new Set();
+  for (const actor of actors) {
+    if (actor.id === localId || actor.dead) {
+      continue;
+    }
+    seen.add(actor.id);
+    let mesh = actorMeshes.get(actor.id);
+    if (!mesh) {
+      mesh = createActorMesh(actor);
+      actorMeshes.set(actor.id, mesh);
+      actorGroup.add(mesh);
+    }
+    mesh.position.set(actor.x, 0, actor.z);
+    mesh.rotation.y = actor.yaw;
+  }
+  for (const [id, mesh] of actorMeshes) {
+    if (!seen.has(id)) {
+      actorGroup.remove(mesh);
+      actorMeshes.delete(id);
+    }
+  }
+}
+
+function syncShots(shots) {
+  const seen = new Set();
+  for (const shot of shots) {
+    seen.add(shot.id);
+    let mesh = shotMeshes.get(shot.id);
+    if (!mesh) {
+      mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.09, 8, 6),
+        new THREE.MeshBasicMaterial({ color: shot.owner.startsWith('bot-') ? 0xf43f5e : 0x22d3ee }),
+      );
+      shotMeshes.set(shot.id, mesh);
+      shotGroup.add(mesh);
+    }
+    mesh.position.set(shot.x, shot.y, shot.z);
+  }
+  for (const [id, mesh] of shotMeshes) {
+    if (!seen.has(id)) {
+      shotGroup.remove(mesh);
+      shotMeshes.delete(id);
+    }
+  }
+}
+
+function localPlayer() {
+  if (state.mode === 'online') {
+    return state.online.data?.players.find((player) => player.id === state.online.id) || state.player;
+  }
+  return state.player;
+}
+
+function currentLoot() {
+  return state.mode === 'online' ? state.online.data?.loot || [] : state.loot;
+}
+
+function currentShots() {
+  return state.mode === 'online' ? state.online.data?.shots || [] : state.shots;
+}
+
+function currentActors() {
+  if (state.mode === 'online') {
+    return [...(state.online.data?.players || []), ...(state.online.data?.bots || [])];
+  }
+  return [state.player, ...state.bots];
 }
 
 function updateHud() {
-  scoreValue.textContent = String(state.score).padStart(5, '0');
-  levelValue.textContent = String(state.level);
-  livesValue.textContent = String(state.lives);
-  bestValue.textContent = String(Math.max(state.best, state.score));
-  pauseButton.disabled = !['playing', 'paused'].includes(state.mode);
-  pauseButton.textContent = state.mode === 'paused' ? 'Продолжить' : 'Пауза';
-  const hasStuckBall = state.balls.some((ball) => ball.stuck);
-  launchButton.disabled = state.mode !== 'playing' || !hasStuckBall;
-  launchButton.textContent = hasStuckBall ? 'Запустить мяч' : 'Мяч в игре';
-}
-
-function resetBall() {
-  const ball = createBall(getLevelConfig(state.level).speed);
-  ball.x = state.paddle.x + state.paddle.w / 2;
-  state.balls = [ball];
-}
-
-function resetPaddle() {
-  state.paddle.w = PADDLE.width;
-  state.paddle.x = (ARENA.width - PADDLE.width) / 2;
-  state.wideTimer = 0;
-  state.slowTimer = 0;
-}
-
-function startGame() {
-  state.score = 0;
-  state.lives = 3;
-  state.level = 1;
-  state.bricks = createBricks(state.level);
-  state.powerUps = [];
-  state.particles = [];
-  resetPaddle();
-  resetBall();
-  state.mode = 'playing';
-  hideOverlay();
-  updateHud();
-  vibrate(15);
-}
-
-function startNextLevel() {
-  state.level += 1;
-  state.bricks = createBricks(state.level);
-  state.powerUps = [];
-  state.particles = [];
-  resetPaddle();
-  resetBall();
-  state.mode = 'playing';
-  hideOverlay();
-  updateHud();
-  vibrate(15);
-}
-
-function completeLevel() {
-  state.mode = 'levelComplete';
-  state.best = Math.max(state.best, state.score);
-  saveBest();
-  showOverlay(
-    `УРОВЕНЬ ${state.level}`,
-    'Арена очищена',
-    `Счёт: ${state.score}. Следующий уровень будет быстрее.`,
-    'Следующий уровень',
-    startNextLevel,
-  );
-}
-
-function endGame() {
-  state.mode = 'gameOver';
-  state.best = Math.max(state.best, state.score);
-  saveBest();
-  showOverlay(
-    'GAME OVER',
-    'Игра окончена',
-    `Твой счёт: ${state.score}. Рекорд: ${state.best}.`,
-    'Играть снова',
-    startGame,
-  );
-}
-
-function togglePause() {
-  if (state.mode === 'playing') {
-    state.mode = 'paused';
-    showOverlay('ПАУЗА', 'Передышка', 'Арена подождёт. Продолжай, когда будешь готов.', 'Продолжить', togglePause);
-  } else if (state.mode === 'paused') {
-    state.mode = 'playing';
-    hideOverlay();
-  }
-  updateHud();
-}
-
-function launch() {
-  if (state.mode !== 'playing') {
+  if (!['offline', 'online'].includes(state.mode)) {
     return;
   }
-
-  let launched = false;
-  for (const ball of state.balls) {
-    if (ball.stuck) {
-      launchBall(ball, getLevelConfig(state.level).speed, (Math.random() - 0.5) * 0.55);
-      launched = true;
-    }
-  }
-
-  if (launched) {
-    vibrate(10);
-    updateHud();
+  const player = localPlayer();
+  healthValue.textContent = String(Math.max(0, Math.round(player?.health || 0)));
+  timerValue.textContent = state.mode === 'online' ? 'ONLINE' : formatTime(state.timeLeft);
+  const value = (player?.loot || []).reduce((total, item) => total + item.value, 0);
+  lootValue.textContent = String(value);
+  const progress = player?.extractProgress || 0;
+  extractionBar.hidden = progress <= 0;
+  extractionProgress.style.width = `${Math.min(100, (progress / EXTRACT_HOLD) * 100)}%`;
+  if (state.mode === 'online') {
+    onlineStatus.hidden = false;
+    onlineStatus.textContent = `Комната ${state.online.room} · банк ${player?.banked || 0}`;
+  } else {
+    onlineStatus.hidden = true;
   }
 }
 
-function spawnPowerUp(x, y) {
-  state.powerUps.push({
-    x: x - 14,
-    y: y - 14,
-    w: 28,
-    h: 28,
-    vy: 95,
-    rotation: 0,
-    type: randomPowerUp(),
+function formatTime(seconds) {
+  const safe = Math.max(0, Math.ceil(seconds));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+}
+
+function saveOfflineRaid() {
+  if (state.mode !== 'offline') {
+    return;
+  }
+  saveRaid({
+    version: 1,
+    savedAt: Date.now(),
+    player: { ...state.player, lastShot: -Infinity },
+    loot: state.loot,
+    timeLeft: state.timeLeft,
+  });
+  state.savedRaid = loadRaid();
+}
+
+function startOffline(resume = false) {
+  closeOnline();
+  if (resume && state.savedRaid) {
+    state.player = { ...createPlayer('local'), ...state.savedRaid.player, id: 'local', lastShot: -Infinity, dead: false };
+    state.loot = state.savedRaid.loot;
+    state.timeLeft = state.savedRaid.timeLeft;
+  } else {
+    state.player = createPlayer('local');
+    state.loot = createLoot();
+    state.timeLeft = RAID_DURATION;
+    clearRaid();
+    state.savedRaid = null;
+  }
+  state.bots = createBots();
+  state.shots = [];
+  state.yaw = state.player.yaw;
+  state.pitch = 0;
+  state.touchMove = { forward: 0, strafe: 0 };
+  state.shooting = false;
+  state.mode = 'offline';
+  state.lastSave = 0;
+  rebuildLootMeshes();
+  showGameUI();
+}
+
+function endOfflineRaid(outcome) {
+  const { profile, result } = applyRaidResult(state.profile, state.player.loot, outcome);
+  state.profile = profile;
+  saveProfile(state.profile);
+  clearRaid();
+  state.savedRaid = null;
+  state.mode = 'result';
+  hud.hidden = true;
+  touchControls.hidden = true;
+  resultPanel.hidden = false;
+  resultKicker.textContent = outcome === 'extracted' ? 'ЭВАКУАЦИЯ УСПЕШНА' : 'РЕЙД ЗАВЕРШЁН';
+  resultTitle.textContent = outcome === 'extracted' ? 'Лут сохранён' : 'Лут потерян';
+  resultText.textContent =
+    outcome === 'extracted'
+      ? `Эвакуирован. Получено ${result.value} монет и ${result.items.length} предметов.`
+      : `Потеряно ${result.lostValue} монет лута. Профиль и статистика сохранены.`;
+  updateMenu();
+}
+
+function closeOnline() {
+  if (state.online.socket) {
+    state.online.socket.close();
+  }
+  state.online = { socket: null, room: 'demo', id: null, data: null, lastSend: 0 };
+}
+
+function connectOnline() {
+  closeOnline();
+  let socket;
+  try {
+    socket = new WebSocket(serverInput.value.trim() || defaultServerUrl());
+  } catch {
+    connectionStatus.textContent = 'Некорректный WebSocket-адрес';
+    return;
+  }
+  const room = roomInput.value.trim() || 'demo';
+  state.online = { socket, room, id: null, data: null, lastSend: 0 };
+  connectionStatus.textContent = 'Подключение...';
+
+  socket.addEventListener('open', () => {
+    socket.send(JSON.stringify({ type: 'join', room }));
+  });
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === 'joined') {
+      state.online.id = message.id;
+      state.online.data = message.state;
+      state.mode = 'online';
+      connectionStatus.textContent = `Подключено к комнате ${message.room}`;
+      showGameUI();
+    } else if (message.type === 'state') {
+      state.online.data = message.state;
+      for (const event of message.state.events || []) {
+        if (event.id !== state.online.id) {
+          continue;
+        }
+        if (event.type === 'extracted') {
+          connectionStatus.textContent = `Эвакуация: +${event.value} монет`;
+        } else if (event.type === 'eliminated') {
+          connectionStatus.textContent = 'Ты выбыл. Лут потерян, ожидай возрождения.';
+        }
+      }
+    }
+  });
+  socket.addEventListener('close', () => {
+    if (state.online.socket !== socket) {
+      return;
+    }
+    connectionStatus.textContent = 'Соединение закрыто';
+    if (state.mode === 'online') {
+      showMenu();
+    }
+  });
+  socket.addEventListener('error', () => {
+    if (state.online.socket === socket) {
+      connectionStatus.textContent = 'Не удалось подключиться к WebSocket';
+    }
   });
 }
 
-function spawnParticles(brick) {
-  for (let index = 0; index < 8; index += 1) {
-    state.particles.push({
-      x: brick.x + brick.w / 2,
-      y: brick.y + brick.h / 2,
-      vx: (Math.random() - 0.5) * 150,
-      vy: (Math.random() - 0.5) * 150,
-      life: 0.45 + Math.random() * 0.35,
-      maxLife: 0.8,
-      size: 2 + Math.random() * 3,
-      color: brick.color,
-    });
+function sendOnlineInput(now) {
+  const socket = state.online.socket;
+  if (state.mode !== 'online' || !socket || socket.readyState !== WebSocket.OPEN || now - state.online.lastSend < 0.1) {
+    return;
   }
-}
-
-function applyPowerUp(type) {
-  if (type === 'wide') {
-    state.wideTimer = 12;
-  } else if (type === 'slow') {
-    state.slowTimer = 8;
-  } else if (type === 'life') {
-    state.lives = Math.min(5, state.lives + 1);
-  } else if (type === 'multi') {
-    const additions = [];
-    for (const ball of [...state.balls]) {
-      if (state.balls.length + additions.length >= 8) {
-        break;
-      }
-      const speed = Math.hypot(ball.vx, ball.vy) || getLevelConfig(state.level).speed;
-      const angle = Math.atan2(ball.vy, ball.vx);
-      for (const offset of [-0.32, 0.32]) {
-        additions.push({
-          x: ball.x,
-          y: ball.y,
-          vx: Math.cos(angle + offset) * speed,
-          vy: Math.sin(angle + offset) * speed,
-          r: BALL_RADIUS,
-          stuck: false,
-        });
-      }
-    }
-    state.balls.push(...additions);
-  }
-  vibrate([20, 40, 20]);
-}
-
-function updatePaddle(dt) {
-  let direction = 0;
-  if (state.keys.has('ArrowLeft') || state.keys.has('KeyA')) {
-    direction -= 1;
-  }
-  if (state.keys.has('ArrowRight') || state.keys.has('KeyD')) {
-    direction += 1;
-  }
-  state.paddle.x = clamp(
-    state.paddle.x + direction * 430 * dt,
-    0,
-    ARENA.width - state.paddle.w,
+  state.online.lastSend = now;
+  const input = getMoveInput();
+  socket.send(
+    JSON.stringify({
+      type: 'input',
+      forward: input.forward,
+      strafe: input.strafe,
+      yaw: state.yaw,
+      shooting: state.shooting,
+    }),
   );
-
-  const targetWidth = state.wideTimer > 0 ? PADDLE.width * 1.5 : PADDLE.width;
-  if (state.paddle.w !== targetWidth) {
-    const center = state.paddle.x + state.paddle.w / 2;
-    state.paddle.w = targetWidth;
-    state.paddle.x = clamp(center - targetWidth / 2, 0, ARENA.width - targetWidth);
-  }
 }
 
-function updatePowerUps(dt) {
-  for (let index = state.powerUps.length - 1; index >= 0; index -= 1) {
-    const powerUp = state.powerUps[index];
-    powerUp.y += powerUp.vy * dt;
-    powerUp.rotation += dt * 2.4;
-    const caught =
-      powerUp.x < state.paddle.x + state.paddle.w &&
-      powerUp.x + powerUp.w > state.paddle.x &&
-      powerUp.y + powerUp.h > state.paddle.y &&
-      powerUp.y < state.paddle.y + state.paddle.h;
+function getMoveInput() {
+  let forward = 0;
+  let strafe = 0;
+  if (state.keys.has('KeyW') || state.keys.has('ArrowUp')) forward += 1;
+  if (state.keys.has('KeyS') || state.keys.has('ArrowDown')) forward -= 1;
+  if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) strafe += 1;
+  if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) strafe -= 1;
+  if (forward === 0 && strafe === 0) {
+    return state.touchMove;
+  }
+  return { forward, strafe };
+}
 
-    if (caught) {
-      applyPowerUp(powerUp.type);
-      state.powerUps.splice(index, 1);
-    } else if (powerUp.y > ARENA.height) {
-      state.powerUps.splice(index, 1);
+function updateOffline(dt, now) {
+  state.timeLeft -= dt;
+  state.player.yaw = state.yaw;
+  movePlayer(state.player, getMoveInput(), dt);
+
+  if (state.shooting && canShoot(state.player, now)) {
+    state.shots.push(createShot(state.player, now, `local-shot-${state.nextPlayerShotId}`));
+    state.nextPlayerShotId += 1;
+  }
+  state.nextBotShotId = updateBots(state.bots, [state.player], now, state.shots, state.nextBotShotId);
+
+  const survivors = [];
+  for (const shot of updateShots(state.shots, dt)) {
+    if (shotHitsObstacle(shot)) {
+      continue;
     }
-  }
-}
-
-function updateParticles(dt) {
-  for (let index = state.particles.length - 1; index >= 0; index -= 1) {
-    const particle = state.particles[index];
-    particle.x += particle.vx * dt;
-    particle.y += particle.vy * dt;
-    particle.vy += 180 * dt;
-    particle.life -= dt;
-    if (particle.life <= 0) {
-      state.particles.splice(index, 1);
-    }
-  }
-}
-
-function updateBalls(dt) {
-  const speedFactor = state.slowTimer > 0 ? 0.65 : 1;
-
-  for (const ball of state.balls) {
-    if (ball.stuck) {
-      ball.x = state.paddle.x + state.paddle.w / 2;
-      ball.y = state.paddle.y - ball.r - 2;
+    if (shotHitsPlayer(shot, state.player)) {
+      state.player.health -= 34;
+      if (state.player.health <= 0) {
+        state.player.dead = true;
+        endOfflineRaid('died');
+        return;
+      }
       continue;
     }
 
-    const previousX = ball.x;
-    const previousY = ball.y;
-    ball.x += ball.vx * dt * speedFactor;
-    ball.y += ball.vy * dt * speedFactor;
-    bounceOffWalls(ball);
-    bounceOffPaddle(ball, state.paddle);
-
-    for (let index = 0; index < state.bricks.length; index += 1) {
-      const brick = state.bricks[index];
-      if (!bounceOffBrick(ball, brick, previousX, previousY)) {
-        continue;
+    let hitBot = false;
+    for (const bot of state.bots) {
+      const friendlyFire = bot.isBot && shot.owner.startsWith('bot-');
+      if (!friendlyFire && shotHitsPlayer(shot, bot)) {
+        bot.health -= 34;
+        if (bot.health <= 0) {
+          bot.dead = true;
+        }
+        hitBot = true;
+        break;
       }
-
-      const result = damageBrick(brick);
-      state.score += result.points;
-      spawnParticles(brick);
-      if (Math.random() < getLevelConfig(state.level).powerUpChance) {
-        spawnPowerUp(brick.x + brick.w / 2, brick.y + brick.h / 2);
-      }
-      if (result.destroyed) {
-        state.bricks.splice(index, 1);
-      }
-      vibrate(8);
-      break;
     }
-
-    if (ball.y - ball.r > ARENA.height) {
-      ball.dead = true;
+    if (!hitBot) {
+      survivors.push(shot);
     }
   }
+  state.shots = survivors;
+  collectLoot(state.player, state.loot);
 
-  state.balls = state.balls.filter((ball) => !ball.dead);
-
-  if (state.bricks.length === 0) {
-    completeLevel();
+  if (updateExtraction(state.player, dt)) {
+    endOfflineRaid('extracted');
     return;
   }
-
-  if (state.balls.length === 0) {
-    state.lives -= 1;
-    if (state.lives <= 0) {
-      endGame();
-    } else {
-      resetBall();
-    }
+  if (state.timeLeft <= 0) {
+    endOfflineRaid('timeout');
+    return;
+  }
+  if (now - state.lastSave >= 5) {
+    saveOfflineRaid();
+    state.lastSave = now;
   }
 }
 
-function update(dt) {
-  if (state.mode === 'playing') {
-    state.wideTimer = Math.max(0, state.wideTimer - dt);
-    state.slowTimer = Math.max(0, state.slowTimer - dt);
-    updatePaddle(dt);
-    updatePowerUps(dt);
-    updateBalls(dt);
-    updateParticles(dt);
+function updateScene() {
+  const loot = currentLoot();
+  for (const item of loot) {
+    const mesh = lootMeshes.get(item.id);
+    if (mesh) {
+      mesh.visible = !item.collected;
+    }
   }
+  if (state.mode === 'online' && loot.length > 0 && lootMeshes.size === 0) {
+    state.loot = loot;
+    rebuildLootMeshes();
+  }
+
+  const player = localPlayer();
+  if (state.mode === 'menu') {
+    camera.position.set(0, 12, 24);
+    camera.lookAt(0, 0, 0);
+  } else if (player) {
+    camera.position.set(player.x, 1.65, player.z);
+    camera.rotation.y = state.yaw;
+    camera.rotation.x = state.pitch;
+  }
+  syncActors(currentActors(), state.mode === 'online' ? state.online.id : 'local');
+  syncShots(currentShots());
   updateHud();
 }
 
-function roundedRectPath(x, y, width, height, radius) {
-  const r = Math.min(radius, width / 2, height / 2);
-  context.beginPath();
-  context.moveTo(x + r, y);
-  context.lineTo(x + width - r, y);
-  context.quadraticCurveTo(x + width, y, x + width, y + r);
-  context.lineTo(x + width, y + height - r);
-  context.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  context.lineTo(x + r, y + height);
-  context.quadraticCurveTo(x, y + height, x, y + height - r);
-  context.lineTo(x, y + r);
-  context.quadraticCurveTo(x, y, x + r, y);
-  context.closePath();
-}
-
-function renderBackground() {
-  const gradient = context.createLinearGradient(0, 0, 0, ARENA.height);
-  gradient.addColorStop(0, '#0b1226');
-  gradient.addColorStop(1, '#050815');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, ARENA.width, ARENA.height);
-
-  context.strokeStyle = 'rgba(148, 163, 184, 0.07)';
-  context.lineWidth = 1;
-  for (let x = 0; x <= ARENA.width; x += 36) {
-    context.beginPath();
-    context.moveTo(x, 0);
-    context.lineTo(x, ARENA.height);
-    context.stroke();
+function frame(time) {
+  const dt = state.lastFrame ? Math.min((time - state.lastFrame) / 1000, 0.05) : 0;
+  state.lastFrame = time;
+  const now = time / 1000;
+  if (state.mode === 'offline') {
+    updateOffline(dt, now);
+  } else if (state.mode === 'online') {
+    sendOnlineInput(now);
   }
-  for (let y = 0; y <= ARENA.height; y += 36) {
-    context.beginPath();
-    context.moveTo(0, y);
-    context.lineTo(ARENA.width, y);
-    context.stroke();
-  }
-
-  context.strokeStyle = 'rgba(34, 211, 238, 0.28)';
-  context.lineWidth = 2;
-  context.strokeRect(1, 1, ARENA.width - 2, ARENA.height - 2);
+  updateScene();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
 }
 
-function renderBricks() {
-  for (const brick of state.bricks) {
-    context.save();
-    context.globalAlpha = brick.hp < brick.maxHp ? 0.65 : 1;
-    context.fillStyle = brick.color;
-    context.shadowColor = brick.color;
-    context.shadowBlur = 10;
-    roundedRectPath(brick.x, brick.y, brick.w, brick.h, 5);
-    context.fill();
-    context.restore();
-  }
+function resize() {
+  const width = canvas.clientWidth || window.innerWidth;
+  const height = canvas.clientHeight || window.innerHeight;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / Math.max(1, height);
+  camera.updateProjectionMatrix();
 }
 
-function renderPowerUps() {
-  const colors = {
-    wide: '#22d3ee',
-    multi: '#a78bfa',
-    slow: '#fbbf24',
-    life: '#f472b6',
-  };
-  const labels = {
-    wide: '↔',
-    multi: '×2',
-    slow: '◷',
-    life: '+',
-  };
+let lookPointer = null;
+let lookX = 0;
+let lookY = 0;
+let movePointer = null;
+let moveOrigin = { x: 0, y: 0 };
 
-  for (const powerUp of state.powerUps) {
-    context.save();
-    context.translate(powerUp.x + powerUp.w / 2, powerUp.y + powerUp.h / 2);
-    context.rotate(Math.sin(powerUp.rotation) * 0.18);
-    context.fillStyle = colors[powerUp.type];
-    context.shadowColor = colors[powerUp.type];
-    context.shadowBlur = 14;
-    roundedRectPath(-14, -14, 28, 28, 8);
-    context.fill();
-    context.shadowBlur = 0;
-    context.fillStyle = '#070b18';
-    context.font = 'bold 13px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(labels[powerUp.type], 0, 1);
-    context.restore();
-  }
+function updateLook(event) {
+  const dx = event.clientX - lookX;
+  const dy = event.clientY - lookY;
+  lookX = event.clientX;
+  lookY = event.clientY;
+  state.yaw -= dx * 0.005;
+  state.pitch = clamp(state.pitch - dy * 0.005, -1.2, 1.2);
 }
 
-function renderParticles() {
-  for (const particle of state.particles) {
-    context.save();
-    context.globalAlpha = Math.max(0, particle.life / particle.maxLife);
-    context.fillStyle = particle.color;
-    context.fillRect(particle.x, particle.y, particle.size, particle.size);
-    context.restore();
-  }
-}
-
-function renderPaddle() {
-  const paddle = state.paddle;
-  const gradient = context.createLinearGradient(paddle.x, 0, paddle.x + paddle.w, 0);
-  gradient.addColorStop(0, '#22d3ee');
-  gradient.addColorStop(1, '#818cf8');
-  context.save();
-  context.fillStyle = gradient;
-  context.shadowColor = state.wideTimer > 0 ? '#a78bfa' : '#22d3ee';
-  context.shadowBlur = state.wideTimer > 0 ? 24 : 16;
-  roundedRectPath(paddle.x, paddle.y, paddle.w, paddle.h, 6);
-  context.fill();
-  context.restore();
-}
-
-function renderBalls() {
-  for (const ball of state.balls) {
-    context.save();
-    context.fillStyle = '#f8fafc';
-    context.shadowColor = '#22d3ee';
-    context.shadowBlur = 16;
-    context.beginPath();
-    context.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
-    context.fill();
-    context.restore();
-
-    if (ball.stuck) {
-      context.save();
-      context.strokeStyle = 'rgba(248, 250, 252, 0.35)';
-      context.setLineDash([4, 8]);
-      context.beginPath();
-      context.moveTo(ball.x, ball.y - 12);
-      context.lineTo(ball.x, 110);
-      context.stroke();
-      context.restore();
-    }
-  }
-}
-
-function render() {
-  context.setTransform(
-    canvas.width / ARENA.width,
-    0,
-    0,
-    canvas.height / ARENA.height,
-    0,
-    0,
-  );
-  context.clearRect(0, 0, ARENA.width, ARENA.height);
-  renderBackground();
-  renderBricks();
-  renderPowerUps();
-  renderParticles();
-  renderPaddle();
-  renderBalls();
-}
-
-function resizeCanvas() {
-  const rect = canvas.getBoundingClientRect();
-  const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(1, Math.round(rect.width * ratio));
-  canvas.height = Math.max(1, Math.round(rect.height * ratio));
-}
-
-function pointerX(event) {
-  const rect = canvas.getBoundingClientRect();
-  return ((event.clientX - rect.left) / rect.width) * ARENA.width;
-}
-
-function movePaddle(event) {
-  if (state.mode !== 'playing') {
-    return;
-  }
-  state.paddle.x = clamp(pointerX(event) - state.paddle.w / 2, 0, ARENA.width - state.paddle.w);
-}
-
-overlayButton.addEventListener('click', () => overlayAction());
-pauseButton.addEventListener('click', togglePause);
-launchButton.addEventListener('click', launch);
-canvas.addEventListener('pointermove', movePaddle);
 canvas.addEventListener('pointerdown', (event) => {
-  canvas.setPointerCapture(event.pointerId);
-  movePaddle(event);
-  if (state.balls.some((ball) => ball.stuck)) {
-    launch();
+  if (event.pointerType === 'mouse') {
+    state.shooting = true;
+    lookPointer = event.pointerId;
+    lookX = event.clientX;
+    lookY = event.clientY;
+  } else if (event.clientX > window.innerWidth / 2) {
+    lookPointer = event.pointerId;
+    lookX = event.clientX;
+    lookY = event.clientY;
+  }
+});
+canvas.addEventListener('pointermove', (event) => {
+  if (event.pointerId === lookPointer) {
+    updateLook(event);
+  } else if (event.pointerType === 'mouse' && (event.buttons & 1)) {
+    updateLook(event);
+  }
+});
+window.addEventListener('pointerup', (event) => {
+  state.shooting = false;
+  if (event.pointerId === lookPointer) {
+    lookPointer = null;
   }
 });
 
+function updateMovePad(event) {
+  const dx = (event.clientX - moveOrigin.x) / 45;
+  const dy = (event.clientY - moveOrigin.y) / 45;
+  state.touchMove = { forward: clamp(-dy, -1, 1), strafe: clamp(dx, -1, 1) };
+  moveStick.style.transform = `translate(${clamp(dx * 45, -32, 32)}px, ${clamp(dy * 45, -32, 32)}px)`;
+}
+
+movePad.addEventListener('pointerdown', (event) => {
+  movePointer = event.pointerId;
+  moveOrigin = { x: event.clientX, y: event.clientY };
+  movePad.setPointerCapture(event.pointerId);
+  updateMovePad(event);
+});
+movePad.addEventListener('pointermove', (event) => {
+  if (event.pointerId === movePointer) {
+    updateMovePad(event);
+  }
+});
+function releaseMovePad(event) {
+  if (event.pointerId !== movePointer) {
+    return;
+  }
+  movePointer = null;
+  state.touchMove = { forward: 0, strafe: 0 };
+  moveStick.style.transform = 'translate(0, 0)';
+}
+movePad.addEventListener('pointerup', releaseMovePad);
+movePad.addEventListener('pointercancel', releaseMovePad);
+
+fireButton.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  state.shooting = true;
+});
+fireButton.addEventListener('pointerup', () => {
+  state.shooting = false;
+});
+fireButton.addEventListener('pointercancel', () => {
+  state.shooting = false;
+});
+
 window.addEventListener('keydown', (event) => {
-  if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space'].includes(event.code)) {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
     event.preventDefault();
   }
   state.keys.add(event.code);
   if (event.code === 'Space') {
-    launch();
-  }
-  if (event.code === 'KeyP') {
-    togglePause();
+    state.shooting = true;
   }
 });
-window.addEventListener('keyup', (event) => state.keys.delete(event.code));
-window.addEventListener('resize', resizeCanvas);
+window.addEventListener('keyup', (event) => {
+  state.keys.delete(event.code);
+  if (event.code === 'Space') {
+    state.shooting = false;
+  }
+});
+
+offlineButton.addEventListener('click', () => startOffline(false));
+continueButton.addEventListener('click', () => startOffline(true));
+onlineButton.addEventListener('click', connectOnline);
+againButton.addEventListener('click', () => startOffline(false));
+menuButton.addEventListener('click', showMenu);
+leaveButton.addEventListener('click', () => {
+  if (state.mode === 'offline') {
+    saveOfflineRaid();
+  }
+  closeOnline();
+  showMenu();
+});
+window.addEventListener('resize', resize);
+window.addEventListener('beforeunload', saveOfflineRaid);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && state.mode === 'playing') {
-    togglePause();
+  if (document.hidden) {
+    saveOfflineRaid();
   }
 });
 
-function frame(time) {
-  const dt = state.lastTime ? Math.min((time - state.lastTime) / 1000, 0.033) : 0;
-  state.lastTime = time;
-  update(dt);
-  render();
-  requestAnimationFrame(frame);
-}
-
-state.bricks = createBricks(state.level);
-resetBall();
-updateHud();
-resizeCanvas();
+rebuildLootMeshes();
+updateMenu();
+resize();
 requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {

@@ -1,7 +1,7 @@
 {
-  "name": "Breakout Arena",
-  "short_name": "Breakout",
-  "description": "Неоновая мобильная игра в стиле Breakout.",
+  "name": "Arena Extract",
+  "short_name": "Extract",
+  "description": "3D FPS-прототип с лутом, эвакуацией и онлайн-режимом.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

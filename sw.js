@@ -1,10 +1,14 @@
-const CACHE_NAME = 'breakout-arena-v1';
+const CACHE_NAME = 'arena-extract-v2';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './src/engine.js',
+  './src/fps-engine.js',
+  './src/profile.js',
   './src/game.js',
+  './vendor/three.module.js',
+  './vendor/three.core.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -42,13 +46,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match('./index.html')),
-    );
+    event.respondWith(fetch(event.request).catch(() => caches.match('./index.html')));
     return;
   }
 
-  event.respondWith(
-    caches.match(event.request).then((cached) => cached ?? fetch(event.request)),
-  );
+  event.respondWith(caches.match(event.request).then((cached) => cached ?? fetch(event.request)));
 });

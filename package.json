@@ -8,11 +8,14 @@
     "build:web": "node scripts/prepare-web.mjs",
     "cap:sync": "npm run build:web && cap sync android",
     "icons": "node scripts/generate-icons.mjs",
+    "server": "npm run build:web && node server/server.js",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.2",
-    "@capacitor/core": "^8.7.2"
+    "@capacitor/core": "^8.7.2",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.2"

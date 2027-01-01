@@ -4,59 +4,89 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#070b18" />
-    <meta name="description" content="Breakout Arena — неоновая мобильная игра в стиле Breakout." />
+    <meta name="description" content="Arena Extract — 3D FPS-прототип с лутом, эвакуацией и онлайн-режимом." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Breakout Arena</title>
+    <title>Arena Extract</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/icon-192.png" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main class="app">
-      <header class="topbar">
-        <div>
-          <p class="eyebrow">NEON EDITION</p>
-          <h1>Breakout <span>Arena</span></h1>
-        </div>
-        <button class="ghost" id="pauseButton" type="button" disabled>Пауза</button>
-      </header>
+    <main id="app">
+      <canvas id="game-canvas" aria-label="3D игровое поле Arena Extract"></canvas>
 
-      <section class="stats" aria-label="Статистика игры">
-        <div class="stat">
-          <span>Счёт</span>
-          <strong id="scoreValue">00000</strong>
-        </div>
-        <div class="stat">
-          <span>Уровень</span>
-          <strong id="levelValue">1</strong>
-        </div>
-        <div class="stat">
-          <span>Жизни</span>
-          <strong id="livesValue">3</strong>
-        </div>
-        <div class="stat">
-          <span>Рекорд</span>
-          <strong id="bestValue">0</strong>
-        </div>
-      </section>
-
-      <section class="arena-shell" aria-label="Игровая арена">
-        <canvas id="game" width="360" height="640" aria-label="Поле игры Breakout Arena"></canvas>
-        <div class="overlay" id="overlay">
-          <div class="overlay-card">
-            <p class="overlay-kicker" id="overlayKicker">NEON EDITION</p>
-            <h2 id="overlayTitle">Breakout Arena</h2>
-            <p id="overlayText">Разрушай неоновые блоки, собирай бонусы и проходишь уровни один за другим.</p>
-            <button class="primary" id="overlayButton" type="button">Играть</button>
+      <section class="hud" id="hud" hidden>
+        <div class="hud-top">
+          <div class="hud-block">
+            <span>Здоровье</span>
+            <strong id="health-value">100</strong>
           </div>
+          <div class="hud-block">
+            <span>Время</span>
+            <strong id="timer-value">02:00</strong>
+          </div>
+          <div class="hud-block">
+            <span>Лут</span>
+            <strong id="loot-value">0</strong>
+          </div>
+          <button class="leave-button" id="leave-button" type="button">В меню</button>
+        </div>
+        <div class="extraction-bar" id="extraction-bar" hidden>
+          <span>Эвакуация</span>
+          <div class="progress"><i id="extraction-progress"></i></div>
+        </div>
+        <p class="online-status" id="online-status" hidden></p>
+      </section>
+
+      <section class="panel menu-panel" id="menu">
+        <p class="eyebrow">TACTICAL EXTRACTION</p>
+        <h1>Arena <span>Extract</span></h1>
+        <p class="lead">3D FPS-прототип: собери лут и эвакуируйся живым.</p>
+
+        <div class="profile-grid">
+          <div><span>Монеты</span><strong id="profile-coins">0</strong></div>
+          <div><span>Рейды</span><strong id="profile-raids">0</strong></div>
+          <div><span>Эвакуации</span><strong id="profile-extractions">0</strong></div>
+          <div><span>Смерти</span><strong id="profile-deaths">0</strong></div>
+        </div>
+        <p class="inventory" id="inventory-value">Инвентарь: 0 предметов</p>
+
+        <div class="menu-actions">
+          <button class="primary" id="offline-button" type="button">Офлайн-рейд</button>
+          <button class="secondary" id="continue-button" type="button" hidden>Продолжить рейд</button>
+        </div>
+
+        <div class="online-panel">
+          <div class="field">
+            <label for="room-input">Комната</label>
+            <input id="room-input" value="demo" maxlength="24" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="server-input">WS-сервер</label>
+            <input id="server-input" autocomplete="off" />
+          </div>
+          <button class="secondary" id="online-button" type="button">Подключиться онлайн</button>
+          <p class="status" id="connection-status">Онлайн-сервер можно запустить командой npm run server</p>
+        </div>
+
+        <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь. На телефоне: левый стик, правый обзор, кнопка огня.</p>
+      </section>
+
+      <section class="panel result-panel" id="result" hidden>
+        <p class="eyebrow" id="result-kicker">РЕЙД ЗАВЕРШЁН</p>
+        <h2 id="result-title">Эвакуация</h2>
+        <p id="result-text"></p>
+        <div class="menu-actions">
+          <button class="primary" id="again-button" type="button">Новый рейд</button>
+          <button class="secondary" id="menu-button" type="button">В меню</button>
         </div>
       </section>
 
-      <div class="controls">
-        <button class="secondary" id="launchButton" type="button" disabled>Запустить мяч</button>
-        <p class="hint">Веди пальцем по арене · тап — запуск · P — пауза</p>
+      <div class="touch-controls" id="touch-controls" hidden>
+        <div class="move-pad" id="move-pad"><div class="move-stick" id="move-stick"></div></div>
+        <button class="fire-button" id="fire-button" type="button">Огонь</button>
       </div>
     </main>
     <script type="module" src="./src/game.js"></script>
