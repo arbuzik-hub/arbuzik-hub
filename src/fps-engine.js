@@ -35,20 +35,62 @@ export const OBSTACLES = Object.freeze([
   { x: -10, z: 14, w: 3, d: 3, h: 2, kind: 'crate' },
   { x: 10, z: -14, w: 3, d: 3, h: 2, kind: 'crate' },
 ]);
+export const CONTAINER_TYPES = Object.freeze({
+  crate: {
+    label: 'Деревянный ящик',
+    openTime: 1.2,
+    loot: [
+      { type: 'scrap', value: 20 },
+      { type: 'ammo', value: 25 },
+    ],
+  },
+  medical: {
+    label: 'Медицинский контейнер',
+    openTime: 1.6,
+    loot: [
+      { type: 'medkit', value: 35 },
+      { type: 'scrap', value: 15 },
+    ],
+  },
+  weapon: {
+    label: 'Оружейный кейс',
+    openTime: 2.2,
+    loot: [
+      { type: 'weapon-part', value: 60 },
+      { type: 'ammo', value: 30 },
+    ],
+  },
+  tech: {
+    label: 'Технический контейнер',
+    openTime: 2.5,
+    loot: [
+      { type: 'electronics', value: 55 },
+      { type: 'scrap', value: 20 },
+    ],
+  },
+  military: {
+    label: 'Военный ящик',
+    openTime: 1.9,
+    loot: [
+      { type: 'ammo', value: 30 },
+      { type: 'medkit', value: 40 },
+    ],
+  },
+});
 export const LOOT_SPAWNS = Object.freeze([
-  { id: 'scrap-1', x: -12, z: -20, type: 'scrap', value: 20 },
-  { id: 'medkit-1', x: 12, z: -18, type: 'medkit', value: 35 },
-  { id: 'ammo-1', x: -12, z: 18, type: 'ammo', value: 25 },
-  { id: 'scrap-2', x: 12, z: 18, type: 'scrap', value: 20 },
-  { id: 'medkit-2', x: 0, z: -10, type: 'medkit', value: 35 },
-  { id: 'ammo-2', x: 0, z: 10, type: 'ammo', value: 25 },
+  { id: 'crate-1', x: -12, z: -20, kind: 'crate' },
+  { id: 'medical-1', x: 12, z: -18, kind: 'medical' },
+  { id: 'ammo-1', x: -12, z: 18, kind: 'military' },
+  { id: 'weapon-1', x: 12, z: 18, kind: 'weapon' },
+  { id: 'tech-1', x: 0, z: -10, kind: 'tech' },
+  { id: 'crate-2', x: 0, z: 10, kind: 'crate' },
 ]);
 
 export function createProfile() {
   return {
     version: 1,
     coins: 0,
-    inventory: { scrap: 0, medkit: 0, ammo: 0 },
+    inventory: { scrap: 0, medkit: 0, ammo: 0, 'weapon-part': 0, electronics: 0 },
     stats: { raids: 0, extractions: 0, deaths: 0 },
   };
 }
@@ -85,8 +127,24 @@ export function createBots() {
   }));
 }
 
-export function createLoot() {
-  return LOOT_SPAWNS.map((item) => ({ ...item, collected: false }));
+export function createLoot(random = Math.random) {
+  const nextRandom = () => Math.min(0.999999, Math.max(0, random()));
+  return LOOT_SPAWNS.map((spawn) => {
+    const config = CONTAINER_TYPES[spawn.kind];
+    const count = 1 + Math.floor(nextRandom() * 2);
+    const items = Array.from({ length: count }, (_, index) => {
+      const entry = config.loot[Math.floor(nextRandom() * config.loot.length)];
+      return { ...entry, id: `${spawn.id}-item-${index}` };
+    });
+    return {
+      ...spawn,
+      label: config.label,
+      openTime: config.openTime,
+      openProgress: 0,
+      opened: false,
+      items,
+    };
+  });
 }
 
 export function resetPlayer(player, spawnIndex = 0) {
@@ -194,16 +252,37 @@ export function shotHitsObstacle(shot) {
   );
 }
 
-export function collectLoot(player, loot) {
-  const collected = [];
-  for (const item of loot) {
-    if (!item.collected && Math.hypot(item.x - player.x, item.z - player.z) <= 1.1) {
-      item.collected = true;
-      player.loot.push({ id: item.id, type: item.type, value: item.value });
-      collected.push(item);
+export function updateContainerInteraction(player, loot, dt, interacting) {
+  if (player.dead) {
+    return [];
+  }
+
+  let nearest = null;
+  let nearestDistance = Infinity;
+  for (const container of loot) {
+    if (container.opened) {
+      continue;
+    }
+    const distance = Math.hypot(container.x - player.x, container.z - player.z);
+    if (distance < nearestDistance) {
+      nearest = container;
+      nearestDistance = distance;
     }
   }
-  return collected;
+
+  if (!nearest || nearestDistance > 1.8 || !interacting) {
+    return [];
+  }
+
+  nearest.openProgress = Math.min(1, nearest.openProgress + dt / nearest.openTime);
+  if (nearest.openProgress < 1) {
+    return [];
+  }
+
+  nearest.opened = true;
+  const items = nearest.items.map((item) => ({ ...item }));
+  player.loot.push(...items);
+  return items;
 }
 
 export function isInExtractionZone(player) {
@@ -225,24 +304,57 @@ export function updateExtraction(player, dt) {
   return true;
 }
 
-export function updateBots(bots, targets, now, shots, startId = 1) {
+export function updateBots(bots, targets, now, shots, startId = 1, dt = 0, loot = []) {
   let nextId = startId;
   for (const bot of bots) {
     if (bot.dead) {
       continue;
     }
+    if (!bot.ai) {
+      bot.ai = { patrolIndex: 0, interacting: false };
+    }
+
     const target = targets
       .filter((candidate) => !candidate.dead)
       .sort((a, b) => Math.hypot(a.x - bot.x, a.z - bot.z) - Math.hypot(b.x - bot.x, b.z - bot.z))[0];
-    if (!target || Math.hypot(target.x - bot.x, target.z - bot.z) > 20) {
+    const targetDistance = target ? Math.hypot(target.x - bot.x, target.z - bot.z) : Infinity;
+
+    if (target && targetDistance <= 14) {
+      bot.ai.interacting = false;
+      if (now - bot.lastShot >= 1.4) {
+        bot.yaw = Math.atan2(-(target.x - bot.x), -(target.z - bot.z));
+        shots.push(createShot(bot, now, `${bot.id}-shot-${nextId}`));
+        nextId += 1;
+      }
       continue;
     }
-    if (now - bot.lastShot < 1.4) {
+
+    const container = loot
+      .filter((candidate) => !candidate.opened)
+      .sort((a, b) => Math.hypot(a.x - bot.x, a.z - bot.z) - Math.hypot(b.x - bot.x, b.z - bot.z))[0];
+    const containerDistance = container ? Math.hypot(container.x - bot.x, container.z - bot.z) : Infinity;
+
+    if (container && containerDistance <= 18) {
+      bot.ai.interacting = true;
+      bot.yaw = Math.atan2(-(container.x - bot.x), -(container.z - bot.z));
+      if (containerDistance > 1.4) {
+        movePlayer(bot, { forward: 1, strafe: 0, aiming: false }, dt);
+      } else {
+        updateContainerInteraction(bot, loot, dt, true);
+      }
       continue;
     }
-    bot.yaw = Math.atan2(-(target.x - bot.x), -(target.z - bot.z));
-    shots.push(createShot(bot, now, `${bot.id}-shot-${nextId}`));
-    nextId += 1;
+
+    bot.ai.interacting = false;
+    const patrol = LOOT_SPAWNS[bot.ai.patrolIndex % LOOT_SPAWNS.length];
+    const dx = patrol.x - bot.x;
+    const dz = patrol.z - bot.z;
+    if (Math.hypot(dx, dz) < 1.2) {
+      bot.ai.patrolIndex = (bot.ai.patrolIndex + 1) % LOOT_SPAWNS.length;
+    } else {
+      bot.yaw = Math.atan2(-dx, -dz);
+      movePlayer(bot, { forward: 1, strafe: 0, aiming: false }, dt);
+    }
   }
   return nextId;
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfile } from '../src/fps-engine.js';
-import { clearRaid, loadProfile, loadRaid, saveProfile, saveRaid } from '../src/profile.js';
+import { RAID_KEY, clearRaid, loadProfile, loadRaid, saveProfile, saveRaid } from '../src/profile.js';
 
 class MockStorage {
   constructor() {
@@ -38,6 +38,12 @@ test('invalid profile data falls back to defaults', () => {
   const storage = new MockStorage();
   storage.setItem('arena-fps-profile-v1', '{broken');
   assert.deepEqual(loadProfile(storage), createProfile());
+});
+
+test('old raid format is rejected safely', () => {
+  const storage = new MockStorage();
+  storage.setItem(RAID_KEY, JSON.stringify({ version: 1, player: {}, loot: [{ type: 'scrap' }] }));
+  assert.equal(loadRaid(storage), null);
 });
 
 test('active raid can be saved, loaded and cleared', () => {

@@ -36,6 +36,8 @@ function normalizeProfile(value) {
       scrap: numberOrZero(value.inventory?.scrap),
       medkit: numberOrZero(value.inventory?.medkit),
       ammo: numberOrZero(value.inventory?.ammo),
+      'weapon-part': numberOrZero(value.inventory?.['weapon-part']),
+      electronics: numberOrZero(value.inventory?.electronics),
     },
     stats: {
       raids: numberOrZero(value.stats?.raids),
@@ -67,7 +69,13 @@ export function saveRaid(raid, storage) {
 
 export function loadRaid(storage) {
   const raid = readJSON(storage, RAID_KEY);
-  if (!raid || raid.version !== 1 || !raid.player || !Array.isArray(raid.loot)) {
+  if (
+    !raid ||
+    raid.version !== 1 ||
+    !raid.player ||
+    !Array.isArray(raid.loot) ||
+    raid.loot.some((container) => !container.kind || !Number.isFinite(container.openTime) || !Array.isArray(container.items))
+  ) {
     return null;
   }
   return raid;

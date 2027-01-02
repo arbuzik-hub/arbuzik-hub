@@ -4,7 +4,7 @@ import {
   EXTRACTION_ZONE,
   applyRaidResult,
   canShoot,
-  collectLoot,
+  updateContainerInteraction,
   createBots,
   createLoot,
   createPlayer,
@@ -46,16 +46,20 @@ test('shots respect cooldown and move forward', () => {
   assert.ok(moved.z < startZ);
 });
 
-test('loot is collected once', () => {
+test('containers open gradually and yield randomized loot', () => {
   const player = createPlayer('local');
-  const loot = createLoot();
-  const item = loot[0];
-  player.x = item.x;
-  player.z = item.z;
-  assert.equal(collectLoot(player, loot).length, 1);
-  assert.equal(item.collected, true);
-  assert.equal(player.loot.length, 1);
-  assert.equal(collectLoot(player, loot).length, 0);
+  const loot = createLoot(() => 0.25);
+  const container = loot[0];
+  player.x = container.x;
+  player.z = container.z;
+  assert.equal(updateContainerInteraction(player, loot, 0.5, true).length, 0);
+  assert.ok(container.openProgress > 0);
+  assert.ok(updateContainerInteraction(player, loot, container.openTime, true).length > 0);
+  assert.equal(container.opened, true);
+  assert.equal(player.loot.length, container.items.length);
+
+  const randomized = createLoot(() => 0.9);
+  assert.equal(randomized[0].items.length, 2);
 });
 
 test('extraction requires standing in the zone', () => {
@@ -80,6 +84,22 @@ test('bots shoot at a nearby target', () => {
   const nextId = updateBots([bots[0]], [target], 10, shots);
   assert.equal(shots.length, 1);
   assert.equal(nextId, 2);
+});
+
+test('bots walk up to containers and collect loot', () => {
+  const bot = createBots()[0];
+  const loot = createLoot(() => 0.25);
+  const container = loot[0];
+  bot.x = container.x;
+  bot.z = container.z + 3;
+  const start = { x: bot.x, z: bot.z };
+  const shots = [];
+  updateBots([bot], [], 10, shots, 1, 1, loot);
+  updateBots([bot], [], 11, shots, 1, 1, loot);
+  updateBots([bot], [], 12, shots, 1, 1, loot);
+  assert.notDeepEqual({ x: bot.x, z: bot.z }, start);
+  assert.equal(container.opened, true);
+  assert.ok(bot.loot.length > 0);
 });
 
 test('shots follow vertical aim and expire quickly', () => {

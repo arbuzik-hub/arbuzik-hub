@@ -5,7 +5,7 @@ import {
   RAID_DURATION,
   applyRaidResult,
   canShoot,
-  collectLoot,
+  updateContainerInteraction,
   createBots,
   createLoot,
   createPlayer,
@@ -61,6 +61,10 @@ const invertYInput = document.querySelector('#invert-y-input');
 const leftHandedInput = document.querySelector('#left-handed-input');
 const graphicsInput = document.querySelector('#graphics-input');
 const gyroStatus = document.querySelector('#gyro-status');
+const containerBar = document.querySelector('#container-bar');
+const containerProgress = document.querySelector('#container-progress');
+const containerLabel = document.querySelector('#container-label');
+const lootButton = document.querySelector('#loot-button');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -94,6 +98,7 @@ const state = {
   pitch: 0,
   aiming: false,
   shooting: false,
+  interacting: false,
   savedRaid: loadRaid(),
   online: { socket: null, room: 'demo', id: null, data: null, lastSend: 0 },
   lastFrame: 0,
@@ -209,6 +214,9 @@ function updateAimUI() {
   const inGame = ['offline', 'online'].includes(state.mode);
   scopeOverlay.hidden = !inGame || !state.aiming;
   crosshair.hidden = !inGame || state.aiming;
+  if (!inGame) {
+    containerBar.hidden = true;
+  }
   aimButton.classList.toggle('active', state.aiming);
   aimButton.textContent = state.aiming ? 'Прицел вкл.' : 'Прицел';
   camera.fov = state.aiming ? 45 : 75;
@@ -234,6 +242,7 @@ function showGameUI() {
 function showMenu() {
   state.mode = 'menu';
   state.aiming = false;
+  state.interacting = false;
   menu.hidden = false;
   resultPanel.hidden = true;
   hud.hidden = true;
@@ -247,11 +256,11 @@ function rebuildLootMeshes() {
     lootGroup.remove(mesh);
   }
   lootMeshes.clear();
-  const colors = { scrap: 0xfbbf24, medkit: 0xf472b6, ammo: 0xa78bfa };
+  const colors = { crate: 0x92400e, medical: 0xf472b6, weapon: 0xa78bfa, tech: 0x22d3ee, military: 0x64748b };
   for (const item of state.loot) {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.65, 0.65, 0.65),
-      new THREE.MeshStandardMaterial({ color: colors[item.type] || 0x22d3ee }),
+      new THREE.MeshStandardMaterial({ color: colors[item.kind] || 0x22d3ee }),
     );
     mesh.position.set(item.x, 0.45, item.z);
     lootGroup.add(mesh);
@@ -347,6 +356,17 @@ function updateHud() {
   const progress = player?.extractProgress || 0;
   extractionBar.hidden = progress <= 0;
   extractionProgress.style.width = `${Math.min(100, (progress / EXTRACT_HOLD) * 100)}%`;
+  const container = currentLoot().find(
+    (candidate) =>
+      !candidate.opened &&
+      player &&
+      Math.hypot(candidate.x - player.x, candidate.z - player.z) <= 1.8,
+  );
+  containerBar.hidden = !container;
+  if (container) {
+    containerLabel.textContent = container.label;
+    containerProgress.style.width = `${Math.min(100, container.openProgress * 100)}%`;
+  }
   if (state.mode === 'online') {
     onlineStatus.hidden = false;
     onlineStatus.textContent = `Комната ${state.online.room} · банк ${player?.banked || 0}`;
@@ -392,6 +412,7 @@ function startOffline(resume = false) {
   state.yaw = state.player.yaw;
   state.pitch = 0;
   state.aiming = false;
+  state.interacting = false;
   state.touchMove = { forward: 0, strafe: 0 };
   state.shooting = false;
   state.mode = 'offline';
@@ -451,6 +472,7 @@ function connectOnline() {
       state.online.data = message.state;
       state.mode = 'online';
       state.aiming = false;
+      state.interacting = false;
       connectionStatus.textContent = `Подключено к комнате ${message.room}`;
       showGameUI();
     } else if (message.type === 'state') {
@@ -499,6 +521,7 @@ function sendOnlineInput(now) {
       pitch: state.pitch,
       shooting: state.shooting,
       aiming: state.aiming,
+      interacting: state.interacting,
     }),
   );
 }
@@ -511,9 +534,9 @@ function getMoveInput() {
   if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) strafe += 1;
   if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) strafe -= 1;
   if (forward === 0 && strafe === 0) {
-    return { ...state.touchMove, aiming: state.aiming };
+    return { ...state.touchMove, aiming: state.aiming, interacting: state.interacting };
   }
-  return { forward, strafe, aiming: state.aiming };
+  return { forward, strafe, aiming: state.aiming, interacting: state.interacting };
 }
 
 function updateOffline(dt, now) {
@@ -526,7 +549,7 @@ function updateOffline(dt, now) {
     state.shots.push(createShot(state.player, now, `local-shot-${state.nextPlayerShotId}`));
     state.nextPlayerShotId += 1;
   }
-  state.nextBotShotId = updateBots(state.bots, [state.player], now, state.shots, state.nextBotShotId);
+  state.nextBotShotId = updateBots(state.bots, [state.player], now, state.shots, state.nextBotShotId, dt, state.loot);
 
   const survivors = [];
   for (const shot of updateShots(state.shots, dt)) {
@@ -560,7 +583,7 @@ function updateOffline(dt, now) {
     }
   }
   state.shots = survivors;
-  collectLoot(state.player, state.loot);
+  updateContainerInteraction(state.player, state.loot, dt, state.interacting);
 
   if (updateExtraction(state.player, dt)) {
     endOfflineRaid('extracted');
@@ -581,7 +604,9 @@ function updateScene(dt, now) {
   for (const item of loot) {
     const mesh = lootMeshes.get(item.id);
     if (mesh) {
-      mesh.visible = !item.collected;
+      mesh.visible = true;
+      mesh.rotation.y = item.openProgress * Math.PI * 0.5;
+      mesh.scale.setScalar(1 - item.openProgress * 0.15);
     }
   }
   if (state.mode === 'online' && loot.length > 0 && lootMeshes.size === 0) {
@@ -710,6 +735,17 @@ fireButton.addEventListener('pointercancel', () => {
   state.shooting = false;
 });
 aimButton.addEventListener('click', toggleAim);
+lootButton.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  lootButton.setPointerCapture(event.pointerId);
+  state.interacting = true;
+});
+lootButton.addEventListener('pointerup', () => {
+  state.interacting = false;
+});
+lootButton.addEventListener('pointercancel', () => {
+  state.interacting = false;
+});
 canvas.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   toggleAim();
@@ -726,11 +762,17 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyF' && !event.repeat) {
     toggleAim();
   }
+  if (event.code === 'KeyE') {
+    state.interacting = true;
+  }
 });
 window.addEventListener('keyup', (event) => {
   state.keys.delete(event.code);
   if (event.code === 'Space') {
     state.shooting = false;
+  }
+  if (event.code === 'KeyE') {
+    state.interacting = false;
   }
 });
 

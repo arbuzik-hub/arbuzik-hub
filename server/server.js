@@ -6,7 +6,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { clamp } from '../src/engine.js';
 import {
   canShoot,
-  collectLoot,
+  updateContainerInteraction,
   createBots,
   createLoot,
   createPlayer,
@@ -131,7 +131,7 @@ export function createGameServer() {
         room.shots.push(createShot(player, now, `${player.id}-shot-${room.nextShotId}`));
         room.nextShotId += 1;
       }
-      collectLoot(player, room.loot);
+      updateContainerInteraction(player, room.loot, dt, entry.input.interacting);
 
       if (updateExtraction(player, dt)) {
         const value = player.loot.reduce((total, item) => total + item.value, 0);
@@ -149,6 +149,8 @@ export function createGameServer() {
       now,
       room.shots,
       room.nextShotId,
+      dt,
+      room.loot,
     );
 
     const survivors = [];
@@ -196,7 +198,7 @@ export function createGameServer() {
           room.players.set(id, {
             ws,
             player,
-            input: { forward: 0, strafe: 0, shooting: false, aiming: false },
+            input: { forward: 0, strafe: 0, shooting: false, aiming: false, interacting: false },
           });
           ws.room = room;
           ws.playerId = id;
@@ -214,6 +216,7 @@ export function createGameServer() {
           entry.input.strafe = clamp(Number(message.strafe) || 0, -1, 1);
           entry.input.shooting = Boolean(message.shooting);
           entry.input.aiming = Boolean(message.aiming);
+          entry.input.interacting = Boolean(message.interacting);
           if (Number.isFinite(message.yaw)) {
             entry.player.yaw = message.yaw;
           }

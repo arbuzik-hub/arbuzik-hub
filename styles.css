@@ -326,6 +326,19 @@ h2 {
   margin: 4px 0;
 }
 
+.loot-button {
+  width: 76px;
+  height: 76px;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 50%;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  font-size: 0.7rem;
+  font-weight: 800;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
 .aim-button {
   width: 76px;
   height: 76px;
@@ -529,6 +542,11 @@ body.left-handed .touch-controls {
   .fire-button {
     width: 76px;
     height: 76px;
+  }
+
+  .loot-button {
+    width: 68px;
+    height: 68px;
   }
 
   .aim-button {

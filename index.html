@@ -45,6 +45,10 @@
           <span>Эвакуация</span>
           <div class="progress"><i id="extraction-progress"></i></div>
         </div>
+        <div class="extraction-bar" id="container-bar" hidden>
+          <span id="container-label">Открытие контейнера</span>
+          <div class="progress"><i id="container-progress"></i></div>
+        </div>
         <p class="online-status" id="online-status" hidden></p>
       </section>
 
@@ -66,7 +70,7 @@
             <button class="primary" id="offline-button" type="button">Офлайн-рейд</button>
             <button class="secondary" id="continue-button" type="button" hidden>Продолжить рейд</button>
           </div>
-          <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь · F или ПКМ — прицел. На телефоне: стик, обзор, «Прицел» и «Огонь».</p>
+          <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь · F или ПКМ — прицел · E — открыть контейнер. На телефоне: стик, обзор, «Открыть», «Прицел» и «Огонь».</p>
 
           <details class="settings-panel" id="settings-panel">
             <summary>Настройки управления и графики</summary>
@@ -124,6 +128,7 @@
 
       <div class="touch-controls" id="touch-controls" hidden>
         <div class="move-pad" id="move-pad"><div class="move-stick" id="move-stick"></div></div>
+        <button class="loot-button" id="loot-button" type="button">Открыть</button>
         <button class="aim-button" id="aim-button" type="button">Прицел</button>
         <button class="fire-button" id="fire-button" type="button">Огонь</button>
       </div>
