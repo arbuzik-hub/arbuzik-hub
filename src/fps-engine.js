@@ -20,12 +20,19 @@ export const BOT_SPAWNS = Object.freeze([
   { x: 12, z: 12 },
 ]);
 export const OBSTACLES = Object.freeze([
-  { x: -14, z: -8, w: 8, d: 1, h: 3 },
-  { x: 6, z: -8, w: 8, d: 1, h: 3 },
-  { x: -14, z: 8, w: 1, d: 8, h: 3 },
-  { x: 13, z: 8, w: 1, d: 8, h: 3 },
-  { x: -4, z: -2, w: 8, d: 1, h: 3 },
-  { x: -4, z: 16, w: 8, d: 1, h: 3 },
+  { x: -14, z: -8, w: 8, d: 1, h: 3, kind: 'wall' },
+  { x: 6, z: -8, w: 8, d: 1, h: 3, kind: 'wall' },
+  { x: -14, z: 8, w: 1, d: 8, h: 3, kind: 'wall' },
+  { x: 13, z: 8, w: 1, d: 8, h: 3, kind: 'wall' },
+  { x: -4, z: -2, w: 8, d: 1, h: 3, kind: 'barrier' },
+  { x: -4, z: 16, w: 8, d: 1, h: 3, kind: 'barrier' },
+  { x: -18, z: -4, w: 3, d: 5, h: 2.5, kind: 'container' },
+  { x: 15, z: -4, w: 3, d: 5, h: 2.5, kind: 'container' },
+  { x: -8, z: -18, w: 4, d: 2, h: 2, kind: 'crate' },
+  { x: 8, z: 22, w: 4, d: 2, h: 2, kind: 'crate' },
+  { x: 0, z: 6, w: 6, d: 1, h: 3, kind: 'wall' },
+  { x: -10, z: 14, w: 3, d: 3, h: 2, kind: 'crate' },
+  { x: 10, z: -14, w: 3, d: 3, h: 2, kind: 'crate' },
 ]);
 export const LOOT_SPAWNS = Object.freeze([
   { id: 'scrap-1', x: -12, z: -20, type: 'scrap', value: 20 },
@@ -65,11 +72,14 @@ export function createPlayer(id = 'local', spawnIndex = 0) {
 }
 
 export function createBots() {
+  const variants = ['rifle', 'scout', 'heavy'];
   return BOT_SPAWNS.map((spawn, index) => ({
     ...createPlayer(`bot-${index}`, index),
     x: spawn.x,
     z: spawn.z,
     isBot: true,
+    variant: variants[index % variants.length],
+    name: `BOT ${index + 1}`,
   }));
 }
 
@@ -101,8 +111,9 @@ export function movePlayer(player, input, dt) {
   const forwardZ = -Math.cos(player.yaw);
   const rightX = Math.cos(player.yaw);
   const rightZ = -Math.sin(player.yaw);
-  const dx = (forwardX * forward + rightX * strafe) * PLAYER_SPEED * dt;
-  const dz = (forwardZ * forward + rightZ * strafe) * PLAYER_SPEED * dt;
+  const aimFactor = input.aiming ? 0.65 : 1;
+  const dx = (forwardX * forward + rightX * strafe) * PLAYER_SPEED * dt * aimFactor;
+  const dz = (forwardZ * forward + rightZ * strafe) * PLAYER_SPEED * dt * aimFactor;
   const previousX = player.x;
   const previousZ = player.z;
 

@@ -1,10 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { clamp } from './engine.js';
 import {
-  ARENA,
   EXTRACT_HOLD,
-  EXTRACTION_ZONE,
-  OBSTACLES,
   RAID_DURATION,
   applyRaidResult,
   canShoot,
@@ -21,6 +18,7 @@ import {
   updateShots,
 } from './fps-engine.js';
 import { clearRaid, loadProfile, loadRaid, saveProfile, saveRaid } from './profile.js';
+import { buildEnvironment, createDetailedActorMesh, createWeaponRig, updateWeaponRig } from './visuals.js';
 
 const canvas = document.querySelector('#game-canvas');
 const menu = document.querySelector('#menu');
@@ -53,45 +51,18 @@ const resultText = document.querySelector('#result-text');
 const movePad = document.querySelector('#move-pad');
 const moveStick = document.querySelector('#move-stick');
 const fireButton = document.querySelector('#fire-button');
+const aimButton = document.querySelector('#aim-button');
+const scopeOverlay = document.querySelector('#scope-overlay');
+const crosshair = document.querySelector('#crosshair');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x070b18);
-scene.fog = new THREE.Fog(0x070b18, 18, 55);
 const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
 camera.rotation.order = 'YXZ';
-scene.add(new THREE.HemisphereLight(0xbfdbfe, 0x0f172a, 1.4));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(12, 24, 8);
-scene.add(sun);
-
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(ARENA.width, ARENA.depth),
-  new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 1 }),
-);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground);
-const grid = new THREE.GridHelper(60, 60, 0x22d3ee, 0x1e293b);
-grid.scale.x = ARENA.width / 60;
-grid.position.y = 0.02;
-scene.add(grid);
-
-for (const obstacle of OBSTACLES) {
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(obstacle.w, obstacle.h, obstacle.d),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 }),
-  );
-  mesh.position.set(obstacle.x + obstacle.w / 2, obstacle.h / 2, obstacle.z + obstacle.d / 2);
-  scene.add(mesh);
-}
-
-const extractionMesh = new THREE.Mesh(
-  new THREE.CylinderGeometry(EXTRACTION_ZONE.r, EXTRACTION_ZONE.r, 0.08, 32),
-  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.35 }),
-);
-extractionMesh.position.set(EXTRACTION_ZONE.x, 0.06, EXTRACTION_ZONE.z);
-scene.add(extractionMesh);
+scene.add(camera);
+buildEnvironment(scene, renderer);
+const weaponRig = createWeaponRig(camera);
 
 const lootGroup = new THREE.Group();
 const actorGroup = new THREE.Group();
@@ -113,6 +84,7 @@ const state = {
   touchMove: { forward: 0, strafe: 0 },
   yaw: 0,
   pitch: 0,
+  aiming: false,
   shooting: false,
   savedRaid: loadRaid(),
   online: { socket: null, room: 'demo', id: null, data: null, lastSend: 0 },
@@ -142,19 +114,40 @@ function updateMenu() {
   continueButton.hidden = !state.savedRaid;
 }
 
+function updateAimUI() {
+  const inGame = ['offline', 'online'].includes(state.mode);
+  scopeOverlay.hidden = !inGame || !state.aiming;
+  crosshair.hidden = !inGame || state.aiming;
+  aimButton.classList.toggle('active', state.aiming);
+  aimButton.textContent = state.aiming ? 'Прицел вкл.' : 'Прицел';
+  camera.fov = state.aiming ? 45 : 75;
+  camera.updateProjectionMatrix();
+}
+
+function toggleAim() {
+  if (!['offline', 'online'].includes(state.mode)) {
+    return;
+  }
+  state.aiming = !state.aiming;
+  updateAimUI();
+}
+
 function showGameUI() {
   menu.hidden = true;
   resultPanel.hidden = true;
   hud.hidden = false;
   touchControls.hidden = false;
+  updateAimUI();
 }
 
 function showMenu() {
   state.mode = 'menu';
+  state.aiming = false;
   menu.hidden = false;
   resultPanel.hidden = true;
   hud.hidden = true;
   touchControls.hidden = true;
+  updateAimUI();
   updateMenu();
 }
 
@@ -175,24 +168,6 @@ function rebuildLootMeshes() {
   }
 }
 
-function createActorMesh(actor) {
-  const group = new THREE.Group();
-  const color = actor.isBot ? 0xf43f5e : 0x818cf8;
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.35, 0.45, 1.1, 8),
-    new THREE.MeshStandardMaterial({ color }),
-  );
-  body.position.y = 0.55;
-  group.add(body);
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.25, 12, 8),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc }),
-  );
-  head.position.y = 1.35;
-  group.add(head);
-  return group;
-}
-
 function syncActors(actors, localId) {
   const seen = new Set();
   for (const actor of actors) {
@@ -202,12 +177,19 @@ function syncActors(actors, localId) {
     seen.add(actor.id);
     let mesh = actorMeshes.get(actor.id);
     if (!mesh) {
-      mesh = createActorMesh(actor);
+      mesh = createDetailedActorMesh(actor);
       actorMeshes.set(actor.id, mesh);
       actorGroup.add(mesh);
     }
     mesh.position.set(actor.x, 0, actor.z);
     mesh.rotation.y = actor.yaw;
+    const healthFill = mesh.userData.healthFill;
+    if (healthFill) {
+      const ratio = clamp(actor.health / (actor.maxHealth || 100), 0, 1);
+      healthFill.scale.x = ratio;
+      healthFill.position.x = -(1 - ratio) * 0.5;
+      healthFill.material.color.setHex(ratio > 0.5 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444);
+    }
   }
   for (const [id, mesh] of actorMeshes) {
     if (!seen.has(id)) {
@@ -318,6 +300,7 @@ function startOffline(resume = false) {
   state.shots = [];
   state.yaw = state.player.yaw;
   state.pitch = 0;
+  state.aiming = false;
   state.touchMove = { forward: 0, strafe: 0 };
   state.shooting = false;
   state.mode = 'offline';
@@ -333,8 +316,10 @@ function endOfflineRaid(outcome) {
   clearRaid();
   state.savedRaid = null;
   state.mode = 'result';
+  state.aiming = false;
   hud.hidden = true;
   touchControls.hidden = true;
+  updateAimUI();
   resultPanel.hidden = false;
   resultKicker.textContent = outcome === 'extracted' ? 'ЭВАКУАЦИЯ УСПЕШНА' : 'РЕЙД ЗАВЕРШЁН';
   resultTitle.textContent = outcome === 'extracted' ? 'Лут сохранён' : 'Лут потерян';
@@ -374,6 +359,7 @@ function connectOnline() {
       state.online.id = message.id;
       state.online.data = message.state;
       state.mode = 'online';
+      state.aiming = false;
       connectionStatus.textContent = `Подключено к комнате ${message.room}`;
       showGameUI();
     } else if (message.type === 'state') {
@@ -420,6 +406,7 @@ function sendOnlineInput(now) {
       strafe: input.strafe,
       yaw: state.yaw,
       shooting: state.shooting,
+      aiming: state.aiming,
     }),
   );
 }
@@ -432,9 +419,9 @@ function getMoveInput() {
   if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) strafe += 1;
   if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) strafe -= 1;
   if (forward === 0 && strafe === 0) {
-    return state.touchMove;
+    return { ...state.touchMove, aiming: state.aiming };
   }
-  return { forward, strafe };
+  return { forward, strafe, aiming: state.aiming };
 }
 
 function updateOffline(dt, now) {
@@ -496,7 +483,7 @@ function updateOffline(dt, now) {
   }
 }
 
-function updateScene() {
+function updateScene(dt, now) {
   const loot = currentLoot();
   for (const item of loot) {
     const mesh = lootMeshes.get(item.id);
@@ -520,6 +507,8 @@ function updateScene() {
   }
   syncActors(currentActors(), state.mode === 'online' ? state.online.id : 'local');
   syncShots(currentShots());
+  weaponRig.group.visible = ['offline', 'online'].includes(state.mode);
+  updateWeaponRig(weaponRig, { aiming: state.aiming, shooting: state.shooting, dt, time: now });
   updateHud();
 }
 
@@ -532,7 +521,7 @@ function frame(time) {
   } else if (state.mode === 'online') {
     sendOnlineInput(now);
   }
-  updateScene();
+  updateScene(dt, now);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -556,8 +545,9 @@ function updateLook(event) {
   const dy = event.clientY - lookY;
   lookX = event.clientX;
   lookY = event.clientY;
-  state.yaw -= dx * 0.005;
-  state.pitch = clamp(state.pitch - dy * 0.005, -1.2, 1.2);
+  const sensitivity = state.aiming ? 0.0025 : 0.005;
+  state.yaw -= dx * sensitivity;
+  state.pitch = clamp(state.pitch - dy * sensitivity, -1.2, 1.2);
 }
 
 canvas.addEventListener('pointerdown', (event) => {
@@ -625,6 +615,11 @@ fireButton.addEventListener('pointerup', () => {
 fireButton.addEventListener('pointercancel', () => {
   state.shooting = false;
 });
+aimButton.addEventListener('click', toggleAim);
+canvas.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  toggleAim();
+});
 
 window.addEventListener('keydown', (event) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
@@ -633,6 +628,9 @@ window.addEventListener('keydown', (event) => {
   state.keys.add(event.code);
   if (event.code === 'Space') {
     state.shooting = true;
+  }
+  if (event.code === 'KeyF' && !event.repeat) {
+    toggleAim();
   }
 });
 window.addEventListener('keyup', (event) => {
@@ -664,6 +662,7 @@ document.addEventListener('visibilitychange', () => {
 
 rebuildLootMeshes();
 updateMenu();
+updateAimUI();
 resize();
 requestAnimationFrame(frame);
 

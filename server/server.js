@@ -196,7 +196,7 @@ export function createGameServer() {
           room.players.set(id, {
             ws,
             player,
-            input: { forward: 0, strafe: 0, shooting: false },
+            input: { forward: 0, strafe: 0, shooting: false, aiming: false },
           });
           ws.room = room;
           ws.playerId = id;
@@ -213,6 +213,7 @@ export function createGameServer() {
           entry.input.forward = clamp(Number(message.forward) || 0, -1, 1);
           entry.input.strafe = clamp(Number(message.strafe) || 0, -1, 1);
           entry.input.shooting = Boolean(message.shooting);
+          entry.input.aiming = Boolean(message.aiming);
           if (Number.isFinite(message.yaw)) {
             entry.player.yaw = message.yaw;
           }

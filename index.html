@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#070b18" />
-    <meta name="description" content="Arena Extract — 3D FPS-прототип с лутом, эвакуацией и онлайн-режимом." />
+    <meta name="description" content="Arena Extract — альбомный 3D FPS-прототип с прицелом, лутом и онлайн-режимом." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Arena Extract</title>
@@ -16,6 +16,14 @@
   <body>
     <main id="app">
       <canvas id="game-canvas" aria-label="3D игровое поле Arena Extract"></canvas>
+
+      <div class="crosshair" id="crosshair" hidden></div>
+      <div class="scope-overlay" id="scope-overlay" hidden>
+        <div class="scope-circle"></div>
+        <div class="scope-horizontal"></div>
+        <div class="scope-vertical"></div>
+        <span class="scope-label">4×</span>
+      </div>
 
       <section class="hud" id="hud" hidden>
         <div class="hud-top">
@@ -41,21 +49,24 @@
       </section>
 
       <section class="panel menu-panel" id="menu">
-        <p class="eyebrow">TACTICAL EXTRACTION</p>
-        <h1>Arena <span>Extract</span></h1>
-        <p class="lead">3D FPS-прототип: собери лут и эвакуируйся живым.</p>
+        <div class="menu-main">
+          <p class="eyebrow">TACTICAL EXTRACTION</p>
+          <h1>Arena <span>Extract</span></h1>
+          <p class="lead">3D FPS-прототип: собери лут и эвакуируйся живым.</p>
 
-        <div class="profile-grid">
-          <div><span>Монеты</span><strong id="profile-coins">0</strong></div>
-          <div><span>Рейды</span><strong id="profile-raids">0</strong></div>
-          <div><span>Эвакуации</span><strong id="profile-extractions">0</strong></div>
-          <div><span>Смерти</span><strong id="profile-deaths">0</strong></div>
-        </div>
-        <p class="inventory" id="inventory-value">Инвентарь: 0 предметов</p>
+          <div class="profile-grid">
+            <div><span>Монеты</span><strong id="profile-coins">0</strong></div>
+            <div><span>Рейды</span><strong id="profile-raids">0</strong></div>
+            <div><span>Эвакуации</span><strong id="profile-extractions">0</strong></div>
+            <div><span>Смерти</span><strong id="profile-deaths">0</strong></div>
+          </div>
+          <p class="inventory" id="inventory-value">Инвентарь: 0 предметов</p>
 
-        <div class="menu-actions">
-          <button class="primary" id="offline-button" type="button">Офлайн-рейд</button>
-          <button class="secondary" id="continue-button" type="button" hidden>Продолжить рейд</button>
+          <div class="menu-actions">
+            <button class="primary" id="offline-button" type="button">Офлайн-рейд</button>
+            <button class="secondary" id="continue-button" type="button" hidden>Продолжить рейд</button>
+          </div>
+          <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь · F или ПКМ — прицел. На телефоне: стик, обзор, «Прицел» и «Огонь».</p>
         </div>
 
         <div class="online-panel">
@@ -70,8 +81,6 @@
           <button class="secondary" id="online-button" type="button">Подключиться онлайн</button>
           <p class="status" id="connection-status">Онлайн-сервер можно запустить командой npm run server</p>
         </div>
-
-        <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь. На телефоне: левый стик, правый обзор, кнопка огня.</p>
       </section>
 
       <section class="panel result-panel" id="result" hidden>
@@ -86,6 +95,7 @@
 
       <div class="touch-controls" id="touch-controls" hidden>
         <div class="move-pad" id="move-pad"><div class="move-stick" id="move-stick"></div></div>
+        <button class="aim-button" id="aim-button" type="button">Прицел</button>
         <button class="fire-button" id="fire-button" type="button">Огонь</button>
       </div>
     </main>

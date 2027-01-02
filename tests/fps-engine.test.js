@@ -82,6 +82,18 @@ test('bots shoot at a nearby target', () => {
   assert.equal(nextId, 2);
 });
 
+test('aiming reduces movement speed', () => {
+  const normal = createPlayer('normal');
+  const aimed = createPlayer('aimed');
+  movePlayer(normal, { forward: 1, strafe: 0 }, 1);
+  movePlayer(aimed, { forward: 1, strafe: 0, aiming: true }, 1);
+  assert.ok(Math.abs(aimed.z - createPlayer('aimed').z) < Math.abs(normal.z - createPlayer('normal').z));
+});
+
+test('bots have distinct visual variants', () => {
+  assert.deepEqual(createBots().map((bot) => bot.variant), ['rifle', 'scout', 'heavy']);
+});
+
 test('raid results bank loot only after extraction', () => {
   const profile = createProfile();
   const loot = [{ id: 'scrap-1', type: 'scrap', value: 20 }];
