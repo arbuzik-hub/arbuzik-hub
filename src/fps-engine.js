@@ -3,8 +3,9 @@ import { clamp, circleRectOverlap } from './engine.js';
 export const ARENA = Object.freeze({ width: 40, depth: 60 });
 export const PLAYER_RADIUS = 0.45;
 export const PLAYER_SPEED = 4.2;
-export const SHOT_SPEED = 25;
+export const SHOT_SPEED = 90;
 export const SHOT_COOLDOWN = 0.28;
+export const SHOT_LIFE = 0.7;
 export const RAID_DURATION = 120;
 export const EXTRACT_HOLD = 3;
 export const EXTRACTION_ZONE = Object.freeze({ x: 16, z: -24, r: 3 });
@@ -59,6 +60,7 @@ export function createPlayer(id = 'local', spawnIndex = 0) {
     x: spawn.x,
     z: spawn.z,
     yaw: 0,
+    pitch: 0,
     health: 100,
     loot: [],
     banked: 0,
@@ -136,18 +138,20 @@ export function canShoot(player, now) {
 
 export function createShot(player, now, id) {
   player.lastShot = now;
-  const directionX = -Math.sin(player.yaw);
-  const directionZ = -Math.cos(player.yaw);
+  const pitch = player.pitch || 0;
+  const directionX = -Math.sin(player.yaw) * Math.cos(pitch);
+  const directionY = Math.sin(pitch);
+  const directionZ = -Math.cos(player.yaw) * Math.cos(pitch);
   return {
     id,
     owner: player.id,
     x: player.x + directionX * 0.6,
-    y: 1.4,
+    y: 1.4 + directionY * 0.6,
     z: player.z + directionZ * 0.6,
     vx: directionX * SHOT_SPEED,
-    vy: 0,
+    vy: directionY * SHOT_SPEED,
     vz: directionZ * SHOT_SPEED,
-    life: 1.5,
+    life: SHOT_LIFE,
   };
 }
 
@@ -161,6 +165,8 @@ export function updateShots(shots, dt) {
   return shots.filter(
     (shot) =>
       shot.life > 0 &&
+      shot.y >= -2 &&
+      shot.y <= 12 &&
       shot.x >= -ARENA.width / 2 - 2 &&
       shot.x <= ARENA.width / 2 + 2 &&
       shot.z >= -ARENA.depth / 2 - 2 &&
@@ -172,14 +178,19 @@ export function shotHitsPlayer(shot, player) {
   return (
     shot.owner !== player.id &&
     !player.dead &&
-    Math.hypot(shot.x - player.x, shot.z - player.z) <= PLAYER_RADIUS + 0.15
+    Math.hypot(shot.x - player.x, shot.y - 1.0, shot.z - player.z) <= PLAYER_RADIUS + 0.15
   );
 }
 
 export function shotHitsObstacle(shot) {
+  if (shot.y < 0 || shot.y > 4) {
+    return false;
+  }
   const circle = { x: shot.x, y: shot.z, r: 0.12 };
-  return OBSTACLES.some((obstacle) =>
-    circleRectOverlap(circle, { x: obstacle.x, y: obstacle.z, w: obstacle.w, h: obstacle.d }),
+  return OBSTACLES.some(
+    (obstacle) =>
+      shot.y <= obstacle.h &&
+      circleRectOverlap(circle, { x: obstacle.x, y: obstacle.z, w: obstacle.w, h: obstacle.d }),
   );
 }
 

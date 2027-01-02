@@ -217,6 +217,9 @@ export function createGameServer() {
           if (Number.isFinite(message.yaw)) {
             entry.player.yaw = message.yaw;
           }
+          if (Number.isFinite(message.pitch)) {
+            entry.player.pitch = clamp(message.pitch, -1.2, 1.2);
+          }
         }
       } catch {
         return;

@@ -19,6 +19,7 @@ import {
 } from './fps-engine.js';
 import { clearRaid, loadProfile, loadRaid, saveProfile, saveRaid } from './profile.js';
 import { buildEnvironment, createDetailedActorMesh, createWeaponRig, updateWeaponRig } from './visuals.js';
+import { loadSettings, saveSettings } from './settings.js';
 
 const canvas = document.querySelector('#game-canvas');
 const menu = document.querySelector('#menu');
@@ -54,6 +55,12 @@ const fireButton = document.querySelector('#fire-button');
 const aimButton = document.querySelector('#aim-button');
 const scopeOverlay = document.querySelector('#scope-overlay');
 const crosshair = document.querySelector('#crosshair');
+const sensitivityInput = document.querySelector('#sensitivity-input');
+const gyroInput = document.querySelector('#gyro-input');
+const invertYInput = document.querySelector('#invert-y-input');
+const leftHandedInput = document.querySelector('#left-handed-input');
+const graphicsInput = document.querySelector('#graphics-input');
+const gyroStatus = document.querySelector('#gyro-status');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -75,6 +82,7 @@ const shotMeshes = new Map();
 const state = {
   mode: 'menu',
   profile: loadProfile(),
+  settings: loadSettings(),
   player: createPlayer('local'),
   bots: createBots(),
   loot: createLoot(),
@@ -112,6 +120,89 @@ function updateMenu() {
   const items = Object.values(state.profile.inventory).reduce((total, value) => total + value, 0);
   inventoryValue.textContent = `Инвентарь: ${items} предметов`;
   continueButton.hidden = !state.savedRaid;
+}
+
+let gyroBaseline = null;
+
+function applyGraphicsQuality() {
+  const ratio = state.settings.graphics === 'low' ? 1 : state.settings.graphics === 'medium' ? 1.5 : 2;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, ratio));
+  renderer.shadowMap.enabled = state.settings.graphics !== 'low';
+  resize();
+}
+
+function applySettings() {
+  sensitivityInput.value = String(state.settings.sensitivity);
+  gyroInput.checked = state.settings.gyro;
+  invertYInput.checked = state.settings.invertY;
+  leftHandedInput.checked = state.settings.leftHanded;
+  graphicsInput.value = state.settings.graphics;
+  document.body.classList.toggle('left-handed', state.settings.leftHanded);
+  applyGraphicsQuality();
+}
+
+function updateSetting(key, value) {
+  state.settings = { ...state.settings, [key]: value };
+  saveSettings(state.settings);
+  applySettings();
+}
+
+function handleGyro(event) {
+  if (!state.settings.gyro || state.mode === 'menu') {
+    return;
+  }
+  const alpha = event.alpha || 0;
+  const beta = event.beta || 0;
+  if (!gyroBaseline) {
+    gyroBaseline = { alpha, beta };
+    return;
+  }
+  const deltaAlpha = ((alpha - gyroBaseline.alpha + 540) % 360) - 180;
+  const deltaBeta = beta - gyroBaseline.beta;
+  gyroBaseline = { alpha, beta };
+  const sensitivity = (state.aiming ? 0.0025 : 0.005) * state.settings.sensitivity;
+  const invert = state.settings.invertY ? -1 : 1;
+  state.yaw -= deltaAlpha * 0.008 * sensitivity;
+  state.pitch = clamp(state.pitch - deltaBeta * 0.008 * sensitivity * invert, -1.2, 1.2);
+}
+
+async function enableGyro() {
+  if (!('DeviceOrientationEvent' in window)) {
+    state.settings.gyro = false;
+    saveSettings(state.settings);
+    gyroInput.checked = false;
+    gyroStatus.textContent = 'Гироскоп не поддерживается';
+    return;
+  }
+  try {
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const permission = await DeviceOrientationEvent.requestPermission();
+      if (permission !== 'granted') {
+        throw new Error('Permission denied');
+      }
+    }
+    window.removeEventListener('deviceorientation', handleGyro);
+    window.addEventListener('deviceorientation', handleGyro);
+    gyroBaseline = null;
+    state.settings.gyro = true;
+    saveSettings(state.settings);
+    gyroInput.checked = true;
+    gyroStatus.textContent = 'Гироскоп включён';
+  } catch {
+    state.settings.gyro = false;
+    saveSettings(state.settings);
+    gyroInput.checked = false;
+    gyroStatus.textContent = 'Не удалось включить гироскоп';
+  }
+}
+
+function disableGyro() {
+  window.removeEventListener('deviceorientation', handleGyro);
+  gyroBaseline = null;
+  state.settings.gyro = false;
+  saveSettings(state.settings);
+  gyroInput.checked = false;
+  gyroStatus.textContent = 'Гироскоп выключен';
 }
 
 function updateAimUI() {
@@ -405,6 +496,7 @@ function sendOnlineInput(now) {
       forward: input.forward,
       strafe: input.strafe,
       yaw: state.yaw,
+      pitch: state.pitch,
       shooting: state.shooting,
       aiming: state.aiming,
     }),
@@ -427,6 +519,7 @@ function getMoveInput() {
 function updateOffline(dt, now) {
   state.timeLeft -= dt;
   state.player.yaw = state.yaw;
+  state.player.pitch = state.pitch;
   movePlayer(state.player, getMoveInput(), dt);
 
   if (state.shooting && canShoot(state.player, now)) {
@@ -507,7 +600,7 @@ function updateScene(dt, now) {
   }
   syncActors(currentActors(), state.mode === 'online' ? state.online.id : 'local');
   syncShots(currentShots());
-  weaponRig.group.visible = ['offline', 'online'].includes(state.mode);
+  weaponRig.group.visible = ['offline', 'online'].includes(state.mode) && !state.aiming;
   updateWeaponRig(weaponRig, { aiming: state.aiming, shooting: state.shooting, dt, time: now });
   updateHud();
 }
@@ -545,9 +638,10 @@ function updateLook(event) {
   const dy = event.clientY - lookY;
   lookX = event.clientX;
   lookY = event.clientY;
-  const sensitivity = state.aiming ? 0.0025 : 0.005;
+  const sensitivity = (state.aiming ? 0.0025 : 0.005) * state.settings.sensitivity;
+  const invert = state.settings.invertY ? -1 : 1;
   state.yaw -= dx * sensitivity;
-  state.pitch = clamp(state.pitch - dy * sensitivity, -1.2, 1.2);
+  state.pitch = clamp(state.pitch - dy * sensitivity * invert, -1.2, 1.2);
 }
 
 canvas.addEventListener('pointerdown', (event) => {
@@ -640,6 +734,26 @@ window.addEventListener('keyup', (event) => {
   }
 });
 
+sensitivityInput.addEventListener('input', () => {
+  updateSetting('sensitivity', Number(sensitivityInput.value));
+});
+gyroInput.addEventListener('change', () => {
+  if (gyroInput.checked) {
+    enableGyro();
+  } else {
+    disableGyro();
+  }
+});
+invertYInput.addEventListener('change', () => {
+  updateSetting('invertY', invertYInput.checked);
+});
+leftHandedInput.addEventListener('change', () => {
+  updateSetting('leftHanded', leftHandedInput.checked);
+});
+graphicsInput.addEventListener('change', () => {
+  updateSetting('graphics', graphicsInput.value);
+});
+
 offlineButton.addEventListener('click', () => startOffline(false));
 continueButton.addEventListener('click', () => startOffline(true));
 onlineButton.addEventListener('click', connectOnline);
@@ -662,8 +776,12 @@ document.addEventListener('visibilitychange', () => {
 
 rebuildLootMeshes();
 updateMenu();
+applySettings();
 updateAimUI();
 resize();
+if (state.settings.gyro) {
+  enableGyro();
+}
 requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {

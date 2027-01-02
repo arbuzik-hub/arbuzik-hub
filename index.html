@@ -67,6 +67,35 @@
             <button class="secondary" id="continue-button" type="button" hidden>Продолжить рейд</button>
           </div>
           <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь · F или ПКМ — прицел. На телефоне: стик, обзор, «Прицел» и «Огонь».</p>
+
+          <details class="settings-panel" id="settings-panel">
+            <summary>Настройки управления и графики</summary>
+            <label class="setting-row" for="sensitivity-input">
+              <span>Чувствительность</span>
+              <input id="sensitivity-input" type="range" min="0.5" max="2" step="0.1" />
+            </label>
+            <label class="setting-row" for="gyro-input">
+              <span>Гироскоп</span>
+              <input id="gyro-input" type="checkbox" />
+            </label>
+            <label class="setting-row" for="invert-y-input">
+              <span>Инверсия Y</span>
+              <input id="invert-y-input" type="checkbox" />
+            </label>
+            <label class="setting-row" for="left-handed-input">
+              <span>Управление левой рукой</span>
+              <input id="left-handed-input" type="checkbox" />
+            </label>
+            <label class="setting-row" for="graphics-input">
+              <span>Качество графики</span>
+              <select id="graphics-input">
+                <option value="low">Низкое</option>
+                <option value="medium">Среднее</option>
+                <option value="high">Высокое</option>
+              </select>
+            </label>
+            <p class="status" id="gyro-status">Гироскоп выключен</p>
+          </details>
         </div>
 
         <div class="online-panel">

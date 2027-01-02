@@ -82,6 +82,14 @@ test('bots shoot at a nearby target', () => {
   assert.equal(nextId, 2);
 });
 
+test('shots follow vertical aim and expire quickly', () => {
+  const player = createPlayer('local');
+  player.pitch = Math.PI / 2;
+  const shot = createShot(player, 10, 'vertical-shot');
+  assert.ok(shot.vy > 0);
+  assert.ok(shot.life <= 0.7);
+});
+
 test('aiming reduces movement speed', () => {
   const normal = createPlayer('normal');
   const aimed = createPlayer('aimed');
