@@ -78,7 +78,9 @@ const weaponRig = createWeaponRig(camera);
 const lootGroup = new THREE.Group();
 const actorGroup = new THREE.Group();
 const shotGroup = new THREE.Group();
-scene.add(lootGroup, actorGroup, shotGroup);
+const impactGroup = new THREE.Group();
+scene.add(lootGroup, actorGroup, shotGroup, impactGroup);
+const impacts = [];
 const lootMeshes = new Map();
 const actorMeshes = new Map();
 const shotMeshes = new Map();
@@ -268,7 +270,7 @@ function rebuildLootMeshes() {
   }
 }
 
-function syncActors(actors, localId) {
+function syncActors(actors, localId, now) {
   const seen = new Set();
   for (const actor of actors) {
     if (actor.id === localId || actor.dead) {
@@ -290,6 +292,15 @@ function syncActors(actors, localId) {
       healthFill.position.x = -(1 - ratio) * 0.5;
       healthFill.material.color.setHex(ratio > 0.5 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444);
     }
+    const previous = mesh.userData.lastPosition;
+    const moved = previous ? Math.hypot(actor.x - previous.x, actor.z - previous.z) : 0;
+    mesh.userData.lastPosition = { x: actor.x, z: actor.z };
+    const moveAmount = Math.min(1, moved * 20);
+    const phase = mesh.userData.phase || 0;
+    mesh.position.y = Math.sin(now * 10 + phase) * 0.025 * moveAmount;
+    for (const [index, leg] of (mesh.userData.legs || []).entries()) {
+      leg.rotation.x = Math.sin(now * 10 + phase + index * Math.PI) * 0.35 * moveAmount;
+    }
   }
   for (const [id, mesh] of actorMeshes) {
     if (!seen.has(id)) {
@@ -305,19 +316,60 @@ function syncShots(shots) {
     seen.add(shot.id);
     let mesh = shotMeshes.get(shot.id);
     if (!mesh) {
-      mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.09, 8, 6),
-        new THREE.MeshBasicMaterial({ color: shot.owner.startsWith('bot-') ? 0xf43f5e : 0x22d3ee }),
+      mesh = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+        new THREE.LineBasicMaterial({
+          color: shot.owner.startsWith('bot-') ? 0xf43f5e : 0x22d3ee,
+          transparent: true,
+          opacity: 0.85,
+        }),
       );
       shotMeshes.set(shot.id, mesh);
       shotGroup.add(mesh);
     }
-    mesh.position.set(shot.x, shot.y, shot.z);
+    mesh.geometry.setFromPoints([
+      new THREE.Vector3(shot.x, shot.y, shot.z),
+      new THREE.Vector3(shot.x - shot.vx * 0.025, shot.y - shot.vy * 0.025, shot.z - shot.vz * 0.025),
+    ]);
   }
   for (const [id, mesh] of shotMeshes) {
     if (!seen.has(id)) {
       shotGroup.remove(mesh);
       shotMeshes.delete(id);
+    }
+  }
+}
+
+function spawnImpact(x, y, z, color = 0xfbbf24) {
+  for (let index = 0; index < 6; index += 1) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.035, 4, 4),
+      new THREE.MeshBasicMaterial({ color, transparent: true }),
+    );
+    mesh.position.set(x, y, z);
+    impactGroup.add(mesh);
+    impacts.push({
+      mesh,
+      vx: (Math.random() - 0.5) * 2,
+      vy: Math.random() * 2,
+      vz: (Math.random() - 0.5) * 2,
+      life: 0.35,
+    });
+  }
+}
+
+function updateImpacts(dt) {
+  for (let index = impacts.length - 1; index >= 0; index -= 1) {
+    const impact = impacts[index];
+    impact.mesh.position.x += impact.vx * dt;
+    impact.mesh.position.y += impact.vy * dt;
+    impact.mesh.position.z += impact.vz * dt;
+    impact.vy -= 5 * dt;
+    impact.life -= dt;
+    impact.mesh.material.opacity = Math.max(0, impact.life / 0.35);
+    if (impact.life <= 0) {
+      impactGroup.remove(impact.mesh);
+      impacts.splice(index, 1);
     }
   }
 }
@@ -554,9 +606,11 @@ function updateOffline(dt, now) {
   const survivors = [];
   for (const shot of updateShots(state.shots, dt)) {
     if (shotHitsObstacle(shot)) {
+      spawnImpact(shot.x, shot.y, shot.z, 0x94a3b8);
       continue;
     }
     if (shotHitsPlayer(shot, state.player)) {
+      spawnImpact(shot.x, shot.y, shot.z, 0xef4444);
       state.player.health -= 34;
       if (state.player.health <= 0) {
         state.player.dead = true;
@@ -570,6 +624,7 @@ function updateOffline(dt, now) {
     for (const bot of state.bots) {
       const friendlyFire = bot.isBot && shot.owner.startsWith('bot-');
       if (!friendlyFire && shotHitsPlayer(shot, bot)) {
+        spawnImpact(shot.x, shot.y, shot.z, 0xf59e0b);
         bot.health -= 34;
         if (bot.health <= 0) {
           bot.dead = true;
@@ -623,10 +678,15 @@ function updateScene(dt, now) {
     camera.rotation.y = state.yaw;
     camera.rotation.x = state.pitch;
   }
-  syncActors(currentActors(), state.mode === 'online' ? state.online.id : 'local');
+  syncActors(currentActors(), state.mode === 'online' ? state.online.id : 'local', now);
   syncShots(currentShots());
   weaponRig.group.visible = ['offline', 'online'].includes(state.mode) && !state.aiming;
-  updateWeaponRig(weaponRig, { aiming: state.aiming, shooting: state.shooting, dt, time: now });
+  const input = getMoveInput();
+  const movement = Math.hypot(input.forward || 0, input.strafe || 0);
+  updateWeaponRig(weaponRig, { aiming: state.aiming, shooting: state.shooting, dt, time: now, movement });
+  if (scene.userData.dust) {
+    scene.userData.dust.rotation.y = now * 0.005;
+  }
   updateHud();
 }
 
@@ -639,6 +699,7 @@ function frame(time) {
   } else if (state.mode === 'online') {
     sendOnlineInput(now);
   }
+  updateImpacts(dt);
   updateScene(dt, now);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

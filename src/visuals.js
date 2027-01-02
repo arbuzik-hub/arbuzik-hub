@@ -93,6 +93,9 @@ function addObstacleDetails(obstacle, mesh) {
 export function buildEnvironment(scene, renderer) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
   scene.background = new THREE.Color(0x0b1220);
   scene.fog = new THREE.Fog(0x0b1220, 22, 70);
 
@@ -170,6 +173,38 @@ export function buildEnvironment(scene, renderer) {
     scene.add(barrel);
   }
 
+  for (const [x, z] of [[-6, 4], [6, -4], [-16, -12]]) {
+    for (let index = 0; index < 3; index += 1) {
+      addBox(scene, 0.7, 0.25, 0.35, 0x78716c, x + index * 0.65, 0.15, z, { roughness: 1 });
+    }
+  }
+
+  for (const [x, z] of [[-17, 10], [17, -10], [4, 24]]) {
+    const tire = new THREE.Mesh(
+      new THREE.TorusGeometry(0.35, 0.12, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 }),
+    );
+    tire.rotation.x = Math.PI / 2;
+    tire.position.set(x, 0.12, z);
+    tire.castShadow = true;
+    scene.add(tire);
+  }
+
+  const dustPositions = new Float32Array(180 * 3);
+  for (let index = 0; index < 180; index += 1) {
+    dustPositions[index * 3] = (Math.random() - 0.5) * ARENA.width;
+    dustPositions[index * 3 + 1] = Math.random() * 5;
+    dustPositions[index * 3 + 2] = (Math.random() - 0.5) * ARENA.depth;
+  }
+  const dustGeometry = new THREE.BufferGeometry();
+  dustGeometry.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  const dust = new THREE.Points(
+    dustGeometry,
+    new THREE.PointsMaterial({ color: 0x94a3b8, size: 0.035, transparent: true, opacity: 0.25 }),
+  );
+  scene.add(dust);
+  scene.userData.dust = dust;
+
   for (const [x, z] of [[-18, -26], [18, 26], [-18, 26], [18, -26]]) {
     addBox(scene, 0.12, 4, 0.12, 0x334155, x, 2, z, { metalness: 0.6 });
     addBox(scene, 0.55, 0.16, 0.28, 0xfbbf24, x, 4, z, {
@@ -226,22 +261,29 @@ export function createWeaponRig(camera) {
     -0.76,
   );
   muzzle.visible = false;
+  const flashLight = new THREE.PointLight(0xfbbf24, 0, 3);
+  flashLight.position.set(0, 0.03, -0.76);
+  group.add(flashLight);
   group.position.set(0.32, -0.28, -0.65);
   group.rotation.y = -0.08;
   camera.add(group);
-  return { group, muzzle };
+  return { group, muzzle, flashLight };
 }
 
-export function updateWeaponRig(rig, { aiming, shooting, dt, time }) {
+export function updateWeaponRig(rig, { aiming, shooting, dt, time, movement = 0 }) {
   const targetX = aiming ? 0 : 0.32;
   const targetY = aiming ? -0.18 : -0.28;
   const targetZ = aiming ? -0.48 : -0.65;
   const smoothing = Math.min(1, dt * 12);
+  const bob = Math.sin(time * 10) * 0.008 * movement;
   rig.group.position.x = THREE.MathUtils.lerp(rig.group.position.x, targetX, smoothing);
-  rig.group.position.y = THREE.MathUtils.lerp(rig.group.position.y, targetY, smoothing);
+  rig.group.position.y = THREE.MathUtils.lerp(rig.group.position.y, targetY + bob, smoothing);
   rig.group.position.z = THREE.MathUtils.lerp(rig.group.position.z, targetZ + (shooting ? 0.025 : 0), smoothing);
   rig.group.rotation.y = THREE.MathUtils.lerp(rig.group.rotation.y, aiming ? 0 : -0.08, smoothing);
-  rig.muzzle.visible = shooting && Math.sin(time * 70) > 0;
+  rig.group.rotation.z = THREE.MathUtils.lerp(rig.group.rotation.z, Math.sin(time * 5) * 0.02 * movement, smoothing);
+  const flash = shooting && Math.sin(time * 70) > 0;
+  rig.muzzle.visible = flash;
+  rig.flashLight.intensity = flash ? 2 : 0;
 }
 
 export function createDetailedActorMesh(actor) {
@@ -262,8 +304,10 @@ export function createDetailedActorMesh(actor) {
     return mesh;
   }
 
-  part(new THREE.BoxGeometry(0.18, 0.65, 0.22), armor, -0.16, 0.35, 0);
-  part(new THREE.BoxGeometry(0.18, 0.65, 0.22), armor, 0.16, 0.35, 0);
+  const leftLeg = part(new THREE.BoxGeometry(0.18, 0.65, 0.22), armor, -0.16, 0.35, 0);
+  const rightLeg = part(new THREE.BoxGeometry(0.18, 0.65, 0.22), armor, 0.16, 0.35, 0);
+  group.userData.legs = [leftLeg, rightLeg];
+  group.userData.phase = Math.random() * Math.PI * 2;
   part(new THREE.BoxGeometry(0.65, 0.75, 0.35), uniform, 0, 1.0, 0);
   part(new THREE.BoxGeometry(0.55, 0.45, 0.12), armor, 0, 1.05, -0.22);
   part(new THREE.BoxGeometry(0.45, 0.5, 0.2), armor, 0, 1.05, 0.25);

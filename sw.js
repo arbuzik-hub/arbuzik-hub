@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arena-extract-v5';
+const CACHE_NAME = 'arena-extract-v6';
 const ASSETS = [
   './',
   './index.html',
