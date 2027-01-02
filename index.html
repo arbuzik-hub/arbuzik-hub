@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b18" />
+    <meta name="description" content="Arena Extract — альбомный 3D FPS-прототип с прицелом, лутом и онлайн-режимом." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Arena Extract</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="game-canvas" aria-label="3D игровое поле Arena Extract"></canvas>
+
+      <div class="crosshair" id="crosshair" hidden></div>
+      <div class="scope-overlay" id="scope-overlay" hidden>
+        <div class="scope-circle"></div>
+        <div class="scope-horizontal"></div>
+        <div class="scope-vertical"></div>
+        <span class="scope-label">4×</span>
+      </div>
+
+      <section class="hud" id="hud" hidden>
+        <div class="hud-top">
+          <div class="hud-block">
+            <span>Здоровье</span>
+            <strong id="health-value">100</strong>
+          </div>
+          <div class="hud-block">
+            <span>Время</span>
+            <strong id="timer-value">02:00</strong>
+          </div>
+          <div class="hud-block">
+            <span>Лут</span>
+            <strong id="loot-value">0</strong>
+          </div>
+          <div class="hud-block">
+            <span>Патроны / резерв</span>
+            <strong id="ammo-value">30 / 0</strong>
+          </div>
+          <div class="hud-block">
+            <span>Аптечки</span>
+            <strong id="medkit-value">0</strong>
+          </div>
+          <button class="leave-button" id="leave-button" type="button">В меню</button>
+        </div>
+        <div class="extraction-bar" id="extraction-bar" hidden>
+          <span>Эвакуация</span>
+          <div class="progress"><i id="extraction-progress"></i></div>
+        </div>
+        <div class="extraction-bar" id="container-bar" hidden>
+          <span id="container-label">Открытие контейнера</span>
+          <div class="progress"><i id="container-progress"></i></div>
+        </div>
+        <p class="online-status" id="online-status" hidden></p>
+      </section>
+
+      <section class="panel menu-panel" id="menu">
+        <div class="menu-main">
+          <p class="eyebrow">TACTICAL EXTRACTION</p>
+          <h1>Arena <span>Extract</span></h1>
+          <p class="lead">3D FPS-прототип: собери лут и эвакуируйся живым.</p>
+
+          <div class="profile-grid">
+            <div><span>Монеты</span><strong id="profile-coins">0</strong></div>
+            <div><span>Рейды</span><strong id="profile-raids">0</strong></div>
+            <div><span>Эвакуации</span><strong id="profile-extractions">0</strong></div>
+            <div><span>Смерти</span><strong id="profile-deaths">0</strong></div>
+          </div>
+          <p class="inventory" id="inventory-value">Инвентарь: 0 предметов</p>
+
+          <details class="lobby-panel" id="lobby-panel">
+            <summary>Лобби · экипировка и магазин</summary>
+            <p class="loadout" id="loadout-value"></p>
+            <div class="shop-list" id="shop-list"></div>
+            <p class="status" id="shop-status">Зарабатывай монеты в рейдах и купи снаряжение.</p>
+          </details>
+
+          <div class="menu-actions">
+            <button class="primary" id="offline-button" type="button">Офлайн-рейд</button>
+            <button class="secondary" id="continue-button" type="button" hidden>Продолжить рейд</button>
+          </div>
+          <p class="hint">WASD/стрелки — движение · мышь — обзор · клик — огонь · F или ПКМ — прицел · E — контейнер · R — перезарядка · H — аптечка. На телефоне используй кнопки под прицелом.</p>
+
+          <details class="settings-panel" id="settings-panel">
+            <summary>Настройки управления и графики</summary>
+            <label class="setting-row" for="sensitivity-input">
+              <span>Чувствительность</span>
+              <input id="sensitivity-input" type="range" min="0.5" max="2" step="0.1" />
+            </label>
+            <label class="setting-row" for="gyro-input">
+              <span>Гироскоп</span>
+              <input id="gyro-input" type="checkbox" />
+            </label>
+            <label class="setting-row" for="invert-y-input">
+              <span>Инверсия Y</span>
+              <input id="invert-y-input" type="checkbox" />
+            </label>
+            <label class="setting-row" for="left-handed-input">
+              <span>Управление левой рукой</span>
+              <input id="left-handed-input" type="checkbox" />
+            </label>
+            <label class="setting-row" for="graphics-input">
+              <span>Качество графики</span>
+              <select id="graphics-input">
+                <option value="low">Низкое</option>
+                <option value="medium">Среднее</option>
+                <option value="high">Высокое</option>
+              </select>
+            </label>
+            <p class="status" id="gyro-status">Гироскоп выключен</p>
+          </details>
+        </div>
+
+        <div class="online-panel">
+          <div class="field">
+            <label for="room-input">Комната</label>
+            <input id="room-input" value="demo" maxlength="24" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="server-input">WS-сервер</label>
+            <input id="server-input" autocomplete="off" />
+          </div>
+          <button class="secondary" id="online-button" type="button">Подключиться онлайн</button>
+          <p class="status" id="connection-status">Онлайн-сервер можно запустить командой npm run server</p>
+        </div>
+      </section>
+
+      <section class="panel result-panel" id="result" hidden>
+        <p class="eyebrow" id="result-kicker">РЕЙД ЗАВЕРШЁН</p>
+        <h2 id="result-title">Эвакуация</h2>
+        <p id="result-text"></p>
+        <div class="menu-actions">
+          <button class="primary" id="again-button" type="button">Новый рейд</button>
+          <button class="secondary" id="menu-button" type="button">В меню</button>
+        </div>
+      </section>
+
+      <div class="touch-controls" id="touch-controls" hidden>
+        <div class="move-pad" id="move-pad"><div class="move-stick" id="move-stick"></div></div>
+        <div class="action-buttons">
+          <button class="loot-button" id="loot-button" type="button">Открыть</button>
+          <button class="reload-button" id="reload-button" type="button">Перезар.</button>
+          <button class="medkit-button" id="medkit-button" type="button">Леч.</button>
+          <button class="aim-button" id="aim-button" type="button">Прицел</button>
+          <button class="fire-button" id="fire-button" type="button">Огонь</button>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="./src/game.js"></script>
+  </body>
+</html>

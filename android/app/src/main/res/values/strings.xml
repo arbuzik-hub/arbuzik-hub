@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Arena Extract</string>
+    <string name="title_activity_main">Arena Extract</string>
+    <string name="package_name">com.breakout.arena</string>
+    <string name="custom_url_scheme">com.breakout.arena</string>
+</resources>
