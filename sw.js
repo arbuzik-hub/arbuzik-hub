@@ -1,9 +1,10 @@
-const CACHE_NAME = 'arena-extract-v6';
+const CACHE_NAME = 'arena-extract-v7';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './src/engine.js',
+  './src/economy.js',
   './src/fps-engine.js',
   './src/profile.js',
   './src/visuals.js',

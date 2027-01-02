@@ -1,3 +1,4 @@
+import { normalizeLoadout } from './economy.js';
 import { createProfile } from './fps-engine.js';
 
 export const PROFILE_KEY = 'arena-fps-profile-v1';
@@ -38,7 +39,15 @@ function normalizeProfile(value) {
       ammo: numberOrZero(value.inventory?.ammo),
       'weapon-part': numberOrZero(value.inventory?.['weapon-part']),
       electronics: numberOrZero(value.inventory?.electronics),
+      pistol: numberOrZero(value.inventory?.pistol) || 1,
+      rifle: numberOrZero(value.inventory?.rifle),
+      backpack_small: numberOrZero(value.inventory?.backpack_small),
+      backpack_large: numberOrZero(value.inventory?.backpack_large),
+      armor_light: numberOrZero(value.inventory?.armor_light),
+      armor_heavy: numberOrZero(value.inventory?.armor_heavy),
+      magazine_extended: numberOrZero(value.inventory?.magazine_extended),
     },
+    loadout: normalizeLoadout(value.loadout),
     stats: {
       raids: numberOrZero(value.stats?.raids),
       extractions: numberOrZero(value.stats?.extractions),

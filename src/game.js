@@ -3,6 +3,7 @@ import { clamp } from './engine.js';
 import {
   EXTRACT_HOLD,
   RAID_DURATION,
+  applyDamage,
   applyRaidResult,
   canShoot,
   updateContainerInteraction,
@@ -11,12 +12,27 @@ import {
   createPlayer,
   createShot,
   movePlayer,
+  reloadPlayer,
   shotHitsObstacle,
   shotHitsPlayer,
   updateBots,
   updateExtraction,
+  updatePlayerWeapon,
   updateShots,
+  useMedkit,
 } from './fps-engine.js';
+import {
+  SHOP_ITEMS,
+  applyLoadout,
+  beginRaid,
+  buyItem,
+  equipItem,
+  finishRaid,
+  getOwnedQuantity,
+  getShopItem,
+  isItemEquipped,
+  sellItem,
+} from './economy.js';
 import { clearRaid, loadProfile, loadRaid, saveProfile, saveRaid } from './profile.js';
 import { buildEnvironment, createDetailedActorMesh, createWeaponRig, updateWeaponRig } from './visuals.js';
 import { loadSettings, saveSettings } from './settings.js';
@@ -39,6 +55,8 @@ const onlineStatus = document.querySelector('#online-status');
 const healthValue = document.querySelector('#health-value');
 const timerValue = document.querySelector('#timer-value');
 const lootValue = document.querySelector('#loot-value');
+const ammoValue = document.querySelector('#ammo-value');
+const medkitValue = document.querySelector('#medkit-value');
 const extractionBar = document.querySelector('#extraction-bar');
 const extractionProgress = document.querySelector('#extraction-progress');
 const profileCoins = document.querySelector('#profile-coins');
@@ -46,6 +64,9 @@ const profileRaids = document.querySelector('#profile-raids');
 const profileExtractions = document.querySelector('#profile-extractions');
 const profileDeaths = document.querySelector('#profile-deaths');
 const inventoryValue = document.querySelector('#inventory-value');
+const loadoutValue = document.querySelector('#loadout-value');
+const shopList = document.querySelector('#shop-list');
+const shopStatus = document.querySelector('#shop-status');
 const resultKicker = document.querySelector('#result-kicker');
 const resultTitle = document.querySelector('#result-title');
 const resultText = document.querySelector('#result-text');
@@ -65,6 +86,8 @@ const containerBar = document.querySelector('#container-bar');
 const containerProgress = document.querySelector('#container-progress');
 const containerLabel = document.querySelector('#container-label');
 const lootButton = document.querySelector('#loot-button');
+const reloadButton = document.querySelector('#reload-button');
+const medkitButton = document.querySelector('#medkit-button');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -101,6 +124,7 @@ const state = {
   aiming: false,
   shooting: false,
   interacting: false,
+  reloadRequested: false,
   savedRaid: loadRaid(),
   online: { socket: null, room: 'demo', id: null, data: null, lastSend: 0 },
   lastFrame: 0,
@@ -119,14 +143,77 @@ function defaultServerUrl() {
 
 serverInput.value = defaultServerUrl();
 
+function itemName(itemId) {
+  if (itemId === 'pistol') {
+    return 'Пистолет (стартовый)';
+  }
+  if (itemId === 'none') {
+    return '—';
+  }
+  return getShopItem(itemId)?.name || itemId;
+}
+
+function renderLobby() {
+  const loadout = state.profile.loadout;
+  loadoutValue.textContent = `Оружие: ${itemName(loadout.weapon)} · Рюкзак: ${itemName(loadout.backpack)} · Броня: ${itemName(loadout.armor)} · Магазин: ${itemName(loadout.mod)}`;
+  shopList.replaceChildren();
+
+  for (const item of SHOP_ITEMS) {
+    const owned = getOwnedQuantity(state.profile, item);
+    const equipped = isItemEquipped(state.profile, item.id);
+    const row = document.createElement('div');
+    row.className = 'shop-item';
+    const info = document.createElement('div');
+    info.className = 'shop-item-info';
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const meta = document.createElement('span');
+    meta.textContent = `${item.price} монет · своих: ${owned} · продажа: ${item.sellValue}`;
+    info.append(name, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'shop-item-actions';
+    const buyButton = document.createElement('button');
+    buyButton.type = 'button';
+    buyButton.className = 'shop-button';
+    buyButton.dataset.action = 'buy';
+    buyButton.dataset.item = item.id;
+    buyButton.textContent = 'Купить';
+    buyButton.disabled = state.profile.coins < item.price;
+
+    const sellButton = document.createElement('button');
+    sellButton.type = 'button';
+    sellButton.className = 'shop-button sell';
+    sellButton.dataset.action = 'sell';
+    sellButton.dataset.item = item.id;
+    sellButton.textContent = 'Продать';
+    sellButton.disabled = owned <= 0 || equipped;
+
+    actions.append(buyButton, sellButton);
+    if (item.type !== 'consumable') {
+      const equipButton = document.createElement('button');
+      equipButton.type = 'button';
+      equipButton.className = 'shop-button';
+      equipButton.dataset.action = 'equip';
+      equipButton.dataset.item = item.id;
+      equipButton.textContent = equipped ? 'Снять' : 'Экипировать';
+      equipButton.disabled = owned <= 0;
+      actions.append(equipButton);
+    }
+    row.append(info, actions);
+    shopList.append(row);
+  }
+}
+
 function updateMenu() {
   profileCoins.textContent = String(state.profile.coins);
   profileRaids.textContent = String(state.profile.stats.raids);
   profileExtractions.textContent = String(state.profile.stats.extractions);
   profileDeaths.textContent = String(state.profile.stats.deaths);
   const items = Object.values(state.profile.inventory).reduce((total, value) => total + value, 0);
-  inventoryValue.textContent = `Инвентарь: ${items} предметов`;
+  inventoryValue.textContent = `Инвентарь: ${items} единиц`;
   continueButton.hidden = !state.savedRaid;
+  renderLobby();
 }
 
 let gyroBaseline = null;
@@ -233,6 +320,26 @@ function toggleAim() {
   updateAimUI();
 }
 
+function requestReload() {
+  if (state.mode === 'offline') {
+    reloadPlayer(state.player);
+  } else if (state.mode === 'online') {
+    state.reloadRequested = true;
+  }
+}
+
+function requestMedkit() {
+  if (state.mode === 'offline') {
+    useMedkit(state.player);
+  } else if (
+    state.mode === 'online' &&
+    state.online.socket &&
+    state.online.socket.readyState === WebSocket.OPEN
+  ) {
+    state.online.socket.send(JSON.stringify({ type: 'medkit' }));
+  }
+}
+
 function showGameUI() {
   menu.hidden = true;
   resultPanel.hidden = true;
@@ -245,6 +352,8 @@ function showMenu() {
   state.mode = 'menu';
   state.aiming = false;
   state.interacting = false;
+  state.shooting = false;
+  state.reloadRequested = false;
   menu.hidden = false;
   resultPanel.hidden = true;
   hud.hidden = true;
@@ -405,6 +514,8 @@ function updateHud() {
   timerValue.textContent = state.mode === 'online' ? 'ONLINE' : formatTime(state.timeLeft);
   const value = (player?.loot || []).reduce((total, item) => total + item.value, 0);
   lootValue.textContent = String(value);
+  ammoValue.textContent = player?.reloading > 0 ? 'Перезарядка' : `${player?.ammo || 0} / ${player?.reserveAmmo || 0}`;
+  medkitValue.textContent = String(player?.medkits || 0);
   const progress = player?.extractProgress || 0;
   extractionBar.hidden = progress <= 0;
   extractionProgress.style.width = `${Math.min(100, (progress / EXTRACT_HOLD) * 100)}%`;
@@ -446,6 +557,11 @@ function saveOfflineRaid() {
   state.savedRaid = loadRaid();
 }
 
+function resolveOfflineRaid(profile, player, loot, outcome) {
+  const raidResult = applyRaidResult(profile, loot, outcome);
+  return { profile: finishRaid(raidResult.profile, player, outcome), result: raidResult.result };
+}
+
 function startOffline(resume = false) {
   closeOnline();
   if (resume && state.savedRaid) {
@@ -453,11 +569,20 @@ function startOffline(resume = false) {
     state.loot = state.savedRaid.loot;
     state.timeLeft = state.savedRaid.timeLeft;
   } else {
-    state.player = createPlayer('local');
+    if (state.savedRaid) {
+      const previous = state.savedRaid;
+      state.profile = resolveOfflineRaid(state.profile, previous.player, previous.loot, 'timeout').profile;
+    }
+    const begun = beginRaid(state.profile);
+    state.profile = begun.profile;
+    state.player = applyLoadout(createPlayer('local'), state.profile);
+    state.player.reserveAmmo = begun.ammo;
+    state.player.medkits = begun.medkits;
     state.loot = createLoot();
     state.timeLeft = RAID_DURATION;
     clearRaid();
     state.savedRaid = null;
+    saveProfile(state.profile);
   }
   state.bots = createBots();
   state.shots = [];
@@ -465,16 +590,18 @@ function startOffline(resume = false) {
   state.pitch = 0;
   state.aiming = false;
   state.interacting = false;
+  state.reloadRequested = false;
   state.touchMove = { forward: 0, strafe: 0 };
   state.shooting = false;
   state.mode = 'offline';
   state.lastSave = 0;
   rebuildLootMeshes();
   showGameUI();
+  saveOfflineRaid();
 }
 
 function endOfflineRaid(outcome) {
-  const { profile, result } = applyRaidResult(state.profile, state.player.loot, outcome);
+  const { profile, result } = resolveOfflineRaid(state.profile, state.player, state.player.loot, outcome);
   state.profile = profile;
   saveProfile(state.profile);
   clearRaid();
@@ -499,6 +626,7 @@ function closeOnline() {
     state.online.socket.close();
   }
   state.online = { socket: null, room: 'demo', id: null, data: null, lastSend: 0 };
+  state.reloadRequested = false;
 }
 
 function connectOnline() {
@@ -515,7 +643,15 @@ function connectOnline() {
   connectionStatus.textContent = 'Подключение...';
 
   socket.addEventListener('open', () => {
-    socket.send(JSON.stringify({ type: 'join', room }));
+    socket.send(
+      JSON.stringify({
+        type: 'join',
+        room,
+        loadout: state.profile.loadout,
+        ammo: state.profile.inventory.ammo || 0,
+        medkit: state.profile.inventory.medkit || 0,
+      }),
+    );
   });
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
@@ -525,6 +661,9 @@ function connectOnline() {
       state.mode = 'online';
       state.aiming = false;
       state.interacting = false;
+      state.reloadRequested = false;
+      state.loot = message.state.loot;
+      rebuildLootMeshes();
       connectionStatus.textContent = `Подключено к комнате ${message.room}`;
       showGameUI();
     } else if (message.type === 'state') {
@@ -574,8 +713,10 @@ function sendOnlineInput(now) {
       shooting: state.shooting,
       aiming: state.aiming,
       interacting: state.interacting,
+      reload: state.reloadRequested,
     }),
   );
+  state.reloadRequested = false;
 }
 
 function getMoveInput() {
@@ -593,6 +734,7 @@ function getMoveInput() {
 
 function updateOffline(dt, now) {
   state.timeLeft -= dt;
+  updatePlayerWeapon(state.player, dt);
   state.player.yaw = state.yaw;
   state.player.pitch = state.pitch;
   movePlayer(state.player, getMoveInput(), dt);
@@ -611,7 +753,7 @@ function updateOffline(dt, now) {
     }
     if (shotHitsPlayer(shot, state.player)) {
       spawnImpact(shot.x, shot.y, shot.z, 0xef4444);
-      state.player.health -= 34;
+      applyDamage(state.player, shot.damage || 34);
       if (state.player.health <= 0) {
         state.player.dead = true;
         endOfflineRaid('died');
@@ -625,7 +767,7 @@ function updateOffline(dt, now) {
       const friendlyFire = bot.isBot && shot.owner.startsWith('bot-');
       if (!friendlyFire && shotHitsPlayer(shot, bot)) {
         spawnImpact(shot.x, shot.y, shot.z, 0xf59e0b);
-        bot.health -= 34;
+        applyDamage(bot, shot.damage || 34);
         if (bot.health <= 0) {
           bot.dead = true;
         }
@@ -807,6 +949,8 @@ lootButton.addEventListener('pointerup', () => {
 lootButton.addEventListener('pointercancel', () => {
   state.interacting = false;
 });
+reloadButton.addEventListener('click', requestReload);
+medkitButton.addEventListener('click', requestMedkit);
 canvas.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   toggleAim();
@@ -822,6 +966,12 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'KeyF' && !event.repeat) {
     toggleAim();
+  }
+  if (event.code === 'KeyR' && !event.repeat) {
+    requestReload();
+  }
+  if (event.code === 'KeyH' && !event.repeat) {
+    requestMedkit();
   }
   if (event.code === 'KeyE') {
     state.interacting = true;
@@ -855,6 +1005,29 @@ leftHandedInput.addEventListener('change', () => {
 });
 graphicsInput.addEventListener('change', () => {
   updateSetting('graphics', graphicsInput.value);
+});
+
+shopList.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) {
+    return;
+  }
+  const itemId = button.dataset.item;
+  let result;
+  if (button.dataset.action === 'buy') {
+    result = buyItem(state.profile, itemId);
+  } else if (button.dataset.action === 'sell') {
+    result = sellItem(state.profile, itemId);
+  } else if (button.dataset.action === 'equip') {
+    result = equipItem(state.profile, itemId);
+  }
+  if (!result) {
+    return;
+  }
+  state.profile = result.profile;
+  saveProfile(state.profile);
+  shopStatus.textContent = result.message;
+  updateMenu();
 });
 
 offlineButton.addEventListener('click', () => startOffline(false));

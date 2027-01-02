@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EXTRACTION_ZONE,
+  applyDamage,
   applyRaidResult,
   canShoot,
   updateContainerInteraction,
@@ -11,9 +12,12 @@ import {
   createProfile,
   createShot,
   movePlayer,
+  reloadPlayer,
   updateBots,
   updateExtraction,
+  updatePlayerWeapon,
   updateShots,
+  useMedkit,
 } from '../src/fps-engine.js';
 
 test('players and bots start inside the arena', () => {
@@ -122,6 +126,19 @@ test('bots have distinct visual variants', () => {
   assert.deepEqual(createBots().map((bot) => bot.variant), ['rifle', 'scout', 'heavy']);
 });
 
+test('bots do not shoot while reloading', () => {
+  const bot = createBots()[0];
+  const target = createPlayer('target');
+  target.x = bot.x;
+  target.z = bot.z + 2;
+  bot.ammo = 0;
+  bot.reserveAmmo = 10;
+  bot.reloading = 1;
+  const shots = [];
+  updateBots([bot], [target], 10, shots);
+  assert.equal(shots.length, 0);
+});
+
 test('raid results bank loot only after extraction', () => {
   const profile = createProfile();
   const loot = [{ id: 'scrap-1', type: 'scrap', value: 20 }];
@@ -134,4 +151,42 @@ test('raid results bank loot only after extraction', () => {
   assert.equal(died.profile.coins, 0);
   assert.equal(died.result.lostValue, 20);
   assert.equal(died.profile.stats.deaths, 1);
+});
+
+test('reload consumes reserve ammo and blocks shooting while reloading', () => {
+  const player = createPlayer('local');
+  player.ammo = 10;
+  player.reserveAmmo = 50;
+  reloadPlayer(player);
+  assert.ok(player.reloading > 0);
+  assert.equal(canShoot(player, 10), false);
+  updatePlayerWeapon(player, 1.5);
+  assert.equal(player.reloading, 0);
+  assert.equal(player.ammo, 30);
+  assert.equal(player.reserveAmmo, 30);
+  assert.equal(canShoot(player, 10), true);
+});
+
+test('empty magazines reload automatically when reserve ammo exists', () => {
+  const player = createPlayer('local');
+  player.ammo = 1;
+  player.reserveAmmo = 30;
+  createShot(player, 10, 'last-shot');
+  assert.equal(player.ammo, 0);
+  assert.ok(player.reloading > 0);
+  updatePlayerWeapon(player, 1.5);
+  assert.equal(player.ammo, 30);
+  assert.equal(player.reserveAmmo, 0);
+});
+
+test('armor reduces incoming damage and medkits restore health', () => {
+  const player = createPlayer('local');
+  player.damageReduction = 0.25;
+  assert.equal(applyDamage(player, 40), 30);
+  assert.equal(player.health, 70);
+  player.medkits = 1;
+  assert.equal(useMedkit(player), true);
+  assert.equal(player.health, 100);
+  assert.equal(player.medkits, 0);
+  assert.equal(useMedkit(player), false);
 });

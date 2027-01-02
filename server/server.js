@@ -4,7 +4,9 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { clamp } from '../src/engine.js';
+import { applyLoadout, normalizeLoadout } from '../src/economy.js';
 import {
+  applyDamage,
   canShoot,
   updateContainerInteraction,
   createBots,
@@ -12,12 +14,15 @@ import {
   createPlayer,
   createShot,
   movePlayer,
+  reloadPlayer,
   resetPlayer,
   shotHitsObstacle,
   shotHitsPlayer,
   updateBots,
   updateExtraction,
+  updatePlayerWeapon,
   updateShots,
+  useMedkit,
 } from '../src/fps-engine.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -101,8 +106,8 @@ export function createGameServer() {
     room.events = [];
   }
 
-  function damage(room, target) {
-    target.health -= 34;
+  function damage(room, target, amount) {
+    applyDamage(target, amount);
     if (target.health > 0) {
       return;
     }
@@ -126,6 +131,11 @@ export function createGameServer() {
         continue;
       }
 
+      updatePlayerWeapon(player, dt);
+      if (entry.input.reload) {
+        reloadPlayer(player);
+        entry.input.reload = false;
+      }
       movePlayer(player, entry.input, dt);
       if (entry.input.shooting && canShoot(player, now)) {
         room.shots.push(createShot(player, now, `${player.id}-shot-${room.nextShotId}`));
@@ -162,7 +172,7 @@ export function createGameServer() {
       let hit = false;
       for (const entry of room.players.values()) {
         if (shotHitsPlayer(shot, entry.player)) {
-          damage(room, entry.player);
+          damage(room, entry.player, shot.damage || 34);
           hit = true;
           break;
         }
@@ -171,7 +181,7 @@ export function createGameServer() {
         for (const bot of room.bots) {
           const friendlyFire = bot.isBot && shot.owner.startsWith('bot-');
           if (!friendlyFire && shotHitsPlayer(shot, bot)) {
-            damage(room, bot);
+            damage(room, bot, shot.damage || 34);
             hit = true;
             break;
           }
@@ -195,15 +205,30 @@ export function createGameServer() {
           const id = `p-${nextPlayerId}`;
           nextPlayerId += 1;
           const player = createPlayer(id, room.players.size);
+          const ammo = Number.isFinite(Number(message.ammo)) ? clamp(Number(message.ammo), 0, 90) : 0;
+          const medkit = Number.isFinite(Number(message.medkit)) ? clamp(Number(message.medkit), 0, 3) : 0;
+          applyLoadout(player, {
+            loadout: normalizeLoadout(message.loadout),
+            inventory: { ammo, medkit },
+          });
           room.players.set(id, {
             ws,
             player,
-            input: { forward: 0, strafe: 0, shooting: false, aiming: false, interacting: false },
+            input: { forward: 0, strafe: 0, shooting: false, aiming: false, interacting: false, reload: false },
           });
           ws.room = room;
           ws.playerId = id;
           ws.send(JSON.stringify({ type: 'joined', id, room: roomName, state: roomState(room) }));
           broadcast(room);
+          return;
+        }
+
+        if (message.type === 'medkit' && ws.room) {
+          const entry = ws.room.players.get(ws.playerId);
+          if (entry) {
+            useMedkit(entry.player);
+            broadcast(ws.room);
+          }
           return;
         }
 
@@ -217,6 +242,7 @@ export function createGameServer() {
           entry.input.shooting = Boolean(message.shooting);
           entry.input.aiming = Boolean(message.aiming);
           entry.input.interacting = Boolean(message.interacting);
+          entry.input.reload = entry.input.reload || Boolean(message.reload);
           if (Number.isFinite(message.yaw)) {
             entry.player.yaw = message.yaw;
           }

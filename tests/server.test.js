@@ -52,10 +52,23 @@ test('WebSocket room joins and synchronizes player input', async () => {
   const ws = await openSocket(port);
   try {
     const joinedPromise = waitForMessage(ws, (message) => message.type === 'joined');
-    ws.send(JSON.stringify({ type: 'join', room: 'test' }));
+    ws.send(
+      JSON.stringify({
+        type: 'join',
+        room: 'test',
+        loadout: { weapon: 'rifle', armor: 'armor_heavy', mod: 'magazine_extended' },
+        ammo: 60,
+        medkit: 2,
+      }),
+    );
     const joined = await joinedPromise;
     const player = joined.state.players.find((candidate) => candidate.id === joined.id);
     assert.ok(player);
+    assert.equal(player.shotDamage, 45);
+    assert.equal(player.damageReduction, 0.25);
+    assert.equal(player.ammoCapacity, 60);
+    assert.equal(player.reserveAmmo, 60);
+    assert.equal(player.medkits, 2);
     const startZ = player.z;
 
     const movedPromise = waitForMessage(

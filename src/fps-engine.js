@@ -90,7 +90,21 @@ export function createProfile() {
   return {
     version: 1,
     coins: 0,
-    inventory: { scrap: 0, medkit: 0, ammo: 0, 'weapon-part': 0, electronics: 0 },
+    inventory: {
+      scrap: 0,
+      medkit: 0,
+      ammo: 0,
+      'weapon-part': 0,
+      electronics: 0,
+      pistol: 1,
+      rifle: 0,
+      backpack_small: 0,
+      backpack_large: 0,
+      armor_light: 0,
+      armor_heavy: 0,
+      magazine_extended: 0,
+    },
+    loadout: { weapon: 'pistol', backpack: 'none', armor: 'none', mod: 'none' },
     stats: { raids: 0, extractions: 0, deaths: 0 },
   };
 }
@@ -104,6 +118,19 @@ export function createPlayer(id = 'local', spawnIndex = 0) {
     yaw: 0,
     pitch: 0,
     health: 100,
+    maxHealth: 100,
+    ammo: 30,
+    ammoCapacity: 30,
+    reserveAmmo: 0,
+    medkits: 0,
+    reloading: 0,
+    shotDamage: 34,
+    damageReduction: 0,
+    lootCapacity: 12,
+    weapon: 'pistol',
+    backpack: 'none',
+    armor: 'none',
+    mod: 'none',
     loot: [],
     banked: 0,
     extractProgress: 0,
@@ -124,6 +151,9 @@ export function createBots() {
     isBot: true,
     variant: variants[index % variants.length],
     name: `BOT ${index + 1}`,
+    ammo: 999,
+    ammoCapacity: 999,
+    reserveAmmo: 999,
   }));
 }
 
@@ -148,10 +178,22 @@ export function createLoot(random = Math.random) {
 }
 
 export function resetPlayer(player, spawnIndex = 0) {
-  const banked = player.banked;
-  const extractions = player.extractions;
-  const isBot = player.isBot;
-  Object.assign(player, createPlayer(player.id, spawnIndex), { banked, extractions, isBot });
+  const preserved = {
+    banked: player.banked,
+    extractions: player.extractions,
+    isBot: player.isBot,
+    weapon: player.weapon,
+    backpack: player.backpack,
+    armor: player.armor,
+    mod: player.mod,
+    shotDamage: player.shotDamage,
+    damageReduction: player.damageReduction,
+    lootCapacity: player.lootCapacity,
+    ammoCapacity: player.ammoCapacity,
+    reserveAmmo: player.reserveAmmo,
+    medkits: player.medkits,
+  };
+  Object.assign(player, createPlayer(player.id, spawnIndex), preserved, { ammo: preserved.ammoCapacity, reloading: 0 });
 }
 
 export function movePlayer(player, input, dt) {
@@ -190,12 +232,52 @@ export function movePlayer(player, input, dt) {
   }
 }
 
+export function applyDamage(player, amount) {
+  const reduction = clamp(Number(player.damageReduction) || 0, 0, 0.75);
+  const damage = Math.max(1, Math.round((Number(amount) || 34) * (1 - reduction)));
+  player.health = Math.max(0, player.health - damage);
+  return damage;
+}
+
+export function reloadPlayer(player) {
+  if (!player.dead && player.reloading <= 0 && player.ammo < player.ammoCapacity && player.reserveAmmo > 0) {
+    player.reloading = 1.5;
+  }
+}
+
+export function updatePlayerWeapon(player, dt) {
+  if (player.reloading <= 0) {
+    return;
+  }
+  player.reloading = Math.max(0, player.reloading - dt);
+  if (player.reloading === 0 && player.reserveAmmo > 0) {
+    const needed = player.ammoCapacity - player.ammo;
+    const loaded = Math.min(needed, player.reserveAmmo);
+    player.ammo += loaded;
+    player.reserveAmmo -= loaded;
+  }
+}
+
+export function useMedkit(player) {
+  const maxHealth = player.maxHealth || 100;
+  if (player.dead || player.medkits <= 0 || player.health >= maxHealth) {
+    return false;
+  }
+  player.medkits -= 1;
+  player.health = Math.min(maxHealth, player.health + 35);
+  return true;
+}
+
 export function canShoot(player, now) {
-  return !player.dead && now - player.lastShot >= SHOT_COOLDOWN;
+  return !player.dead && player.reloading <= 0 && player.ammo > 0 && now - player.lastShot >= SHOT_COOLDOWN;
 }
 
 export function createShot(player, now, id) {
   player.lastShot = now;
+  player.ammo = Math.max(0, player.ammo - 1);
+  if (player.ammo === 0 && player.reserveAmmo > 0) {
+    player.reloading = 1.5;
+  }
   const pitch = player.pitch || 0;
   const directionX = -Math.sin(player.yaw) * Math.cos(pitch);
   const directionY = Math.sin(pitch);
@@ -203,6 +285,7 @@ export function createShot(player, now, id) {
   return {
     id,
     owner: player.id,
+    damage: player.shotDamage || 34,
     x: player.x + directionX * 0.6,
     y: 1.4 + directionY * 0.6,
     z: player.z + directionZ * 0.6,
@@ -273,6 +356,9 @@ export function updateContainerInteraction(player, loot, dt, interacting) {
   if (!nearest || nearestDistance > 1.8 || !interacting) {
     return [];
   }
+  if (player.loot.length + nearest.items.length > (player.lootCapacity || Infinity)) {
+    return [];
+  }
 
   nearest.openProgress = Math.min(1, nearest.openProgress + dt / nearest.openTime);
   if (nearest.openProgress < 1) {
@@ -313,6 +399,7 @@ export function updateBots(bots, targets, now, shots, startId = 1, dt = 0, loot 
     if (!bot.ai) {
       bot.ai = { patrolIndex: 0, interacting: false };
     }
+    updatePlayerWeapon(bot, dt);
 
     const target = targets
       .filter((candidate) => !candidate.dead)
@@ -321,7 +408,7 @@ export function updateBots(bots, targets, now, shots, startId = 1, dt = 0, loot 
 
     if (target && targetDistance <= 14) {
       bot.ai.interacting = false;
-      if (now - bot.lastShot >= 1.4) {
+      if (now - bot.lastShot >= 1.4 && canShoot(bot, now)) {
         bot.yaw = Math.atan2(-(target.x - bot.x), -(target.z - bot.z));
         shots.push(createShot(bot, now, `${bot.id}-shot-${nextId}`));
         nextId += 1;
@@ -374,7 +461,8 @@ export function applyRaidResult(profile, loot, outcome) {
     next.stats.extractions += 1;
     result.items = loot.map((item) => ({ ...item }));
     for (const item of loot) {
-      next.inventory[item.type] = (next.inventory[item.type] || 0) + 1;
+      const quantity = item.type === 'ammo' ? 30 : 1;
+      next.inventory[item.type] = (next.inventory[item.type] || 0) + quantity;
     }
   } else {
     result.lostValue = value;

@@ -40,6 +40,12 @@ test('invalid profile data falls back to defaults', () => {
   assert.deepEqual(loadProfile(storage), createProfile());
 });
 
+test('profile with a null loadout falls back safely', () => {
+  const storage = new MockStorage();
+  storage.setItem('arena-fps-profile-v1', JSON.stringify({ loadout: null }));
+  assert.deepEqual(loadProfile(storage).loadout, createProfile().loadout);
+});
+
 test('old raid format is rejected safely', () => {
   const storage = new MockStorage();
   storage.setItem(RAID_KEY, JSON.stringify({ version: 1, player: {}, loot: [{ type: 'scrap' }] }));
